@@ -4,10 +4,10 @@ services:
     restart: unless-stopped
     ports: ["3002:3000"]
     environment:
-      DATABASE_URL: postgres://selftalk:selftalk@db:5432/selftalk
-      AUTH_SECRET: ${AUTH_SECRET}
+      DATABASE_URL: ${SELFTALK_DATABASE_URL:?Run Compose with bws-exec}
+      AUTH_SECRET: ${AUTH_SECRET:?Run Compose with bws-exec}
       AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID}
-      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET}
+      AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:?Run Compose with bws-exec}
       AUTH_URL: ${AUTH_URL:-https://selftalk.swag31415.com}
       AUTH_TRUST_HOST: "true"
     depends_on: [db]
