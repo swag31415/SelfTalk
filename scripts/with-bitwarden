@@ -1,0 +1,8 @@
+#!/bin/bash
+# Run a local app command with this checkout's development credentials.
+set -eu
+[[ $# -gt 0 ]] || { echo 'Usage: scripts/with-bitwarden command [args...]' >&2; exit 64; }
+exec "$HOME/.local/bin/bws-exec" /bin/bash -eu -c '
+    export DATABASE_URL="${SELFTALK_DATABASE_URL:?Missing Bitwarden value}"
+    exec "$@"
+' with-bitwarden "$@"
