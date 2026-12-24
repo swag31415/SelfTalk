@@ -4,16 +4,19 @@ services:
     restart: unless-stopped
     ports: ["3002:3000"]
     environment:
-      DATABASE_URL: ${SELFTALK_DATABASE_URL:?Run Compose with bws-exec}
+      DATABASE_URL: file:/data/selftalk.sqlite
       AUTH_SECRET: ${AUTH_SECRET:?Run Compose with bws-exec}
       AUTH_GOOGLE_ID: ${AUTH_GOOGLE_ID}
       AUTH_GOOGLE_SECRET: ${AUTH_GOOGLE_SECRET:?Run Compose with bws-exec}
       AUTH_URL: ${AUTH_URL:-https://selftalk.swag31415.com}
       AUTH_TRUST_HOST: "true"
-    depends_on: [db]
-  db:
-    image: postgres:16-alpine
+    # Live data, outside the worktrees. Set SELFTALK_DATA_DIR to run another copy.
+    # Don't write to the file from macOS while the app runs: the app can miss the change.
+    volumes: ["${SELFTALK_DATA_DIR:-/Users/miniswaggy/workspace/SelfTalk/data}:/data"]
+  backup:
+    build: ./backup
     restart: unless-stopped
-    environment: { POSTGRES_DB: selftalk, POSTGRES_USER: selftalk, POSTGRES_PASSWORD: selftalk }
-    volumes: [postgres-data:/var/lib/postgresql/data, private-media:/var/lib/selftalk-media]
-volumes: { postgres-data: {}, private-media: {} }
+    network_mode: none
+    volumes:
+      - ${SELFTALK_DATA_DIR:-/Users/miniswaggy/workspace/SelfTalk/data}:/data:ro
+      - ${SELFTALK_BACKUP_DIR:-/Volumes/BigBerthaMataji/selftalk_backups}:/backups
