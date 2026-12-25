@@ -38,7 +38,8 @@ export function snippet(body: string, terms: string[]) {
 
 /**
  * Matches `column` when it contains every term. The trigram index needs three characters,
- * so shorter terms are compared directly against the owner's own rows.
+ * so shorter terms are compared directly against the owner's own rows. CROSS JOIN makes SQLite
+ * run the text match once; left to choose, it repeats the match for every indexed row.
  */
 function contains(kind: "message" | "conversation", id: SQL, column: SQL, terms: string[]) {
   const long = terms.filter((term) => [...term].length >= 3);
@@ -49,7 +50,7 @@ function contains(kind: "message" | "conversation", id: SQL, column: SQL, terms:
   });
   if (long.length) {
     const match = long.map((term) => `"${term.replaceAll('"', '""')}"`).join(" AND ");
-    conditions.push(sql`${id} IN (SELECT d.ref_id FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH ${match} AND d.kind = ${kind})`);
+    conditions.push(sql`${id} IN (SELECT d.ref_id FROM search_fts CROSS JOIN search_docs d ON d.id = search_fts.rowid WHERE search_fts MATCH ${match} AND d.kind = ${kind})`);
   }
   return sql.join(conditions, sql` AND `);
 }

@@ -41,9 +41,11 @@ export async function call(user: TestUser | null, method: string, url: string, b
   signedIn.user = user;
   const { pathname } = new URL(url, "http://localhost");
   const [pattern, module] = ROUTES.find(([route]) => new RegExp(`^${route.replace(":id", "[^/]+")}$`).test(pathname))!;
-  const id = pathname.split("/")[pattern.split("/").indexOf(":id")] ?? "";
+  const id = pathname.split("/")[pattern.split("/").indexOf(":id")];
+  // Like Next.js, which passes undefined to routes without a [segment].
+  const params = (id === undefined ? undefined : Promise.resolve({ id })) as Promise<Record<string, string>>;
   const request = new Request(new URL(url, "http://localhost"), { method, body: raw ? body as string : body === undefined ? undefined : JSON.stringify(body) });
-  const response = await (module[method] as Handler)(request, { params: Promise.resolve({ id }) });
+  const response = await (module[method] as Handler)(request, { params });
   const text = await response.text();
   const json = response.headers.get("content-type")?.includes("json");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

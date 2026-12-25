@@ -178,6 +178,8 @@ async function restoreSettings(tx: Transaction, owner: string, sides: SideRow[],
 
 /** Imports the file. Call inside write(): either all of it is saved, or none. */
 export async function applyImport(tx: Transaction, owner: string, file: ReturnType<typeof parseExport>) {
+  // Up to 64 MB of page cache. New rows land all over the indexes, and rereading them from a Docker bind mount is slow.
+  await tx.run(sql`PRAGMA cache_size = -65536`);
   const plan = await planImport(tx, owner, file);
   const sides = await ensureSides(tx, owner);
   if (plan.restoreSettings) await restoreSettings(tx, owner, sides, file);

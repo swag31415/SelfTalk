@@ -3,7 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build
+# The checkout may be readable by its owner only, and the app doesn't run as that user.
+RUN npm run build && chmod -R a+rX .next public scripts next.config.mjs package*.json
 FROM node:22-alpine
 RUN apk add --no-cache su-exec
 WORKDIR /app

@@ -15,6 +15,7 @@ export class ApiError extends Error {
 export const badRequest = (message: string) => new ApiError(400, message);
 export const notFound = () => new ApiError(404, "Not found");
 
+// Next.js passes no params at run time for routes without a [segment], whatever its types say.
 type Context = { params: Promise<Record<string, string>> };
 type Input = { owner: string; request: Request; id: string };
 
@@ -30,14 +31,15 @@ export function route(handler: (input: Input) => Promise<Response>) {
       if (!owner) throw new ApiError(401, "Unauthorized");
       if (!isInvited(session.user?.email)) throw new ApiError(403, "This Google account isn’t invited to SelfTalk.", "not_invited");
       await purgeDeleted();
-      const response = await handler({ owner, request, id: (await context.params).id ?? "" });
+      const response = await handler({ owner, request, id: (await context.params)?.id ?? "" });
       if (!response.headers.has("Cache-Control")) response.headers.set("Cache-Control", "private, no-store");
       return response;
     } catch (error) {
       if (error instanceof ApiError) return Response.json({ error: error.message, code: error.code }, { status: error.status });
-      // Database errors quote the query's values, which can be journal text. Log only the type.
+      // Database errors quote the query's values, which can be journal text. Log only the type and place.
       const cause = error instanceof Error ? (error.cause as { code?: string } | undefined) : undefined;
-      console.error(`${request.method} ${new URL(request.url).pathname.replace(/[0-9a-f-]{36}/g, ":id")} failed: ${error instanceof Error ? error.name : "unknown"} ${cause?.code ?? ""}`);
+      const place = (error instanceof Error && error.stack?.split("\n").find((line) => /^\s+at /.test(line))) || "";
+      console.error(`${request.method} ${new URL(request.url).pathname.replace(/[0-9a-f-]{36}/g, ":id")} failed: ${error instanceof Error ? error.name : "unknown"} ${cause?.code ?? ""}${place}`);
       return Response.json({ error: "Something went wrong. Please try again." }, { status: 500 });
     }
   };
