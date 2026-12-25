@@ -112,6 +112,27 @@ class RequestError extends Error {
   }
 }
 
+// Signing in again leaves the page. This keeps unsent text for the same person, in this tab only.
+const DRAFT_KEY = "selftalk-unsent";
+
+function saveDraft(email: string, text: string) {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ email, text }));
+  } catch {
+    // Storage is blocked, so there is nowhere to keep it.
+  }
+}
+
+function takeDraft(email?: string | null): string {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+    sessionStorage.removeItem(DRAFT_KEY);
+    return saved && saved.email === email ? saved.text : "";
+  } catch {
+    return "";
+  }
+}
+
 async function api<T>(url: string, options?: RequestInit) {
   const response = await fetch(url, {
     credentials: "same-origin",
@@ -354,6 +375,8 @@ export function Journal() {
         return setAuthRequired(true);
       }
       setAccount(session);
+      const unsent = takeDraft(session.user.email);
+      if (unsent) setDraft((typed) => typed || unsent);
       let loadedSides = await api<Side[]>("/api/sides");
       if (!loadedSides.some((side) => side.isEnabled)) {
         // Until there is an onboarding screen, new people start with every side on, as before.
@@ -398,6 +421,10 @@ export function Journal() {
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
+  useEffect(() => {
+    if (authRequired && draft.trim() && account?.user?.email)
+      saveDraft(account.user.email, draft);
+  }, [authRequired, draft, account]);
   useEffect(() => {
     if (current && current.id !== currentId) setCurrentId(current.id);
   }, [current, currentId]);
