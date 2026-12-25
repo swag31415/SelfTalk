@@ -1,2 +1,24 @@
-import { eq } from "drizzle-orm"; import { db } from "@/lib/db"; import { conversations, journalSides, messageReactions, messages } from "@/lib/db/schema"; import { ownerId, unauthorized } from "@/lib/api";
-export async function GET() { const owner = await ownerId(); if (!owner) return unauthorized(); const [sides, conversationList] = await Promise.all([db.select().from(journalSides).where(eq(journalSides.ownerId, owner)), db.select().from(conversations).where(eq(conversations.ownerId, owner))]); const ids = new Set(conversationList.map((item) => item.id)); const allMessages = (await db.select().from(messages)).filter((item) => ids.has(item.conversationId)); const allReactions = allMessages.length ? await db.select().from(messageReactions) : []; return Response.json({ version: 1, exportedAt: new Date().toISOString(), sides, conversations: conversationList, messages: allMessages, reactions: allReactions.filter((item) => allMessages.some((message) => message.id === item.messageId)) }, { headers: { "Content-Disposition": 'attachment; filename="selftalk-export.json"' } }); }
+import { badRequest, route } from "@/lib/api";
+import { buildExport, readableExport } from "@/lib/export";
+
+const FORMATS = { json: ["application/json", "json"], markdown: ["text/markdown; charset=utf-8", "md"], text: ["text/plain; charset=utf-8", "txt"] };
+
+function timeZoneFrom(value: string | null) {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: value || "UTC" }).resolvedOptions().timeZone;
+  } catch {
+    throw badRequest("Unknown time zone");
+  }
+}
+
+export const GET = route(async ({ owner, request }) => {
+  const query = new URL(request.url).searchParams;
+  const format = query.get("format") || "json";
+  if (format !== "json" && format !== "markdown" && format !== "text") throw badRequest("format must be json, markdown or text");
+  const timeZone = timeZoneFrom(query.get("tz"));
+  const data = await buildExport(owner);
+  const [type, extension] = FORMATS[format];
+  return new Response(format === "json" ? JSON.stringify(data) : readableExport(data, format, timeZone), {
+    headers: { "Content-Type": type, "Content-Disposition": `attachment; filename="selftalk-export.${extension}"` },
+  });
+});

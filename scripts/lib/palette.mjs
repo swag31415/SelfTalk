@@ -1,0 +1,2 @@
+// The 16 fixed sides. Must match FIXED_SIDES in lib/sides.ts (a test checks this).
+export const PALETTE = [["Violet", "#8179c4"], ["Indigo", "#668bb7"], ["Blue", "#5b9bd5"], ["Teal", "#4fa89c"], ["Moss", "#6fa281"], ["Green", "#74b66c"], ["Lime", "#a8bd58"], ["Amber", "#cf9951"], ["Orange", "#df7d4d"], ["Coral", "#dd6d69"], ["Rose", "#d36e83"], ["Pink", "#c878ac"], ["Plum", "#9d6fb5"], ["Slate", "#77849b"], ["Stone", "#9b927d"], ["Sand", "#c5ad82"]];

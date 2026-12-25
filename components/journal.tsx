@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FIXED_SIDES } from "@/lib/sides";
 import { InstallButton } from "./install-button";
 
 type Side = {
@@ -101,16 +102,47 @@ const emojiPickerCategories: CategoryConfig[] = [
   { category: Categories.FLAGS, name: "Flags" },
 ];
 
+class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+// Signing in again leaves the page. This keeps unsent text for the same person, in this tab only.
+const DRAFT_KEY = "selftalk-unsent";
+
+function saveDraft(email: string, text: string) {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ email, text }));
+  } catch {
+    // Storage is blocked, so there is nowhere to keep it.
+  }
+}
+
+function takeDraft(email?: string | null): string {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
+    sessionStorage.removeItem(DRAFT_KEY);
+    return saved && saved.email === email ? saved.text : "";
+  } catch {
+    return "";
+  }
+}
+
 async function api<T>(url: string, options?: RequestInit) {
   const response = await fetch(url, {
     credentials: "same-origin",
     ...options,
     headers: { "Content-Type": "application/json", ...options?.headers },
   });
-  if (!response.ok)
-    throw new Error(
-      (await response.json().catch(() => ({}))).error || "Request failed",
-    );
+  if (!response.ok) {
+    const { error, code } = await response.json().catch(() => ({}));
+    throw new RequestError(error || "Request failed", response.status, code);
+  }
   return response.status === 204
     ? (undefined as T)
     : (response.json() as Promise<T>);
@@ -269,6 +301,10 @@ export function Journal() {
   const draftInputRef = useRef<HTMLInputElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const shouldScrollToBottom = useRef(false);
+  const openConversationId = useRef<string | null>(null);
+  const isSending = useRef(false);
+  const sentCount = useRef(0);
+  const [sending, setSending] = useState(false);
   const [sides, setSides] = useState<Side[]>([]);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -283,6 +319,7 @@ export function Journal() {
   );
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
+  const [notInvited, setNotInvited] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [account, setAccount] = useState<Account | null>(null);
   const [notice, setNotice] = useState("");
@@ -309,20 +346,54 @@ export function Journal() {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2800);
   };
-  const unauthorized = (error: unknown) =>
-    error instanceof Error && error.message === "Unauthorized";
-  const refreshMessages = async (id = conversationId) => {
-    if (id)
-      setMessages(await api<Message[]>(`/api/messages?conversationId=${id}`));
+  // Shows sign-in when the session has ended, and a short notice for anything else.
+  const fail = (error: unknown, message: string) => {
+    if (error instanceof RequestError && [401, 403].includes(error.status)) {
+      setNotInvited(error.code === "not_invited");
+      setAuthRequired(true);
+    } else say(message);
+  };
+  const reason = (error: unknown, fallback: string) =>
+    error instanceof RequestError ? error.message : fallback;
+  const refreshMessages = async (id: string): Promise<void> => {
+    const sentBefore = sentCount.current;
+    const loaded = await api<Message[]>(`/api/messages?conversationId=${id}`);
+    // A slow answer for a conversation that is no longer open must not replace this one.
+    if (openConversationId.current !== id) return;
+    // Something was sent meanwhile, so this answer may lack it. Ask again.
+    if (sentCount.current !== sentBefore) return refreshMessages(id);
+    setMessages(loaded);
   };
   const load = async () => {
     try {
       const session = await api<Account | null>("/api/auth/session");
-      if (!session?.user) return setAuthRequired(true);
+      if (!session?.user) {
+        setNotInvited(
+          new URLSearchParams(window.location.search).get("error") ===
+            "not_invited",
+        );
+        return setAuthRequired(true);
+      }
       setAccount(session);
-      const loadedSides = await api<Side[]>("/api/sides");
-      const loadedConversations =
-        await api<Conversation[]>("/api/conversations");
+      const unsent = takeDraft(session.user.email);
+      if (unsent) setDraft((typed) => typed || unsent);
+      let loadedSides = await api<Side[]>("/api/sides");
+      if (!loadedSides.some((side) => side.isEnabled)) {
+        // Until there is an onboarding screen, new people start with every side on, as before.
+        await api("/api/onboarding", {
+          method: "POST",
+          body: JSON.stringify({
+            sides: FIXED_SIDES.map((side) => ({ paletteKey: side.key })),
+          }),
+        }).catch((error) => {
+          // Another tab got there first.
+          if (!(error instanceof RequestError && error.status === 409)) throw error;
+        });
+        loadedSides = await api<Side[]>("/api/sides");
+      }
+      const loadedConversations = await api<Conversation[]>(
+        "/api/conversations?sort=manual",
+      );
       setSides(loadedSides);
       setCurrentId(
         (id) => id || loadedSides.find((side) => side.isEnabled)?.id || null,
@@ -331,18 +402,29 @@ export function Journal() {
       setConversationId((id) => id || loadedConversations[0]?.id || null);
       setAuthRequired(false);
     } catch (error) {
-      if (unauthorized(error)) setAuthRequired(true);
-      else say("Couldn’t load your private journal.");
+      fail(error, "Couldn’t load your private journal.");
     }
   };
   useEffect(() => {
     void load();
+    // Runs once, when the journal opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    void refreshMessages().catch((error) => {
-      if (unauthorized(error)) setAuthRequired(true);
-    });
+    openConversationId.current = conversationId;
+    setMessages([]);
+    setReplyTo(null);
+    setActiveMessageId(null);
+    if (conversationId)
+      refreshMessages(conversationId).catch((error) =>
+        fail(error, "Couldn’t load this conversation."),
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
+  useEffect(() => {
+    if (authRequired && draft.trim() && account?.user?.email)
+      saveDraft(account.user.email, draft);
+  }, [authRequired, draft, account]);
   useEffect(() => {
     if (current && current.id !== currentId) setCurrentId(current.id);
   }, [current, currentId]);
@@ -385,8 +467,8 @@ export function Journal() {
       setConversations((all) => [item, ...all]);
       setConversationId(item.id);
       setMobileView("chat");
-    } catch {
-      say("Couldn’t create conversation.");
+    } catch (error) {
+      fail(error, "Couldn’t create conversation.");
     }
   }
   async function toggleSide(side: Side) {
@@ -400,31 +482,46 @@ export function Journal() {
       if (side.id === currentId && !updated.isEnabled)
         setCurrentId(next.find((item) => item.isEnabled)?.id || null);
     } catch (error) {
-      say(
-        error instanceof Error ? error.message : "Couldn’t update this side.",
-      );
+      fail(error, reason(error, "Couldn’t update this side."));
     }
   }
   async function send(event: FormEvent) {
     event.preventDefault();
-    if (!draft.trim() || !conversationId || !current) return;
+    if (!draft.trim() || !conversationId || !current || isSending.current)
+      return;
+    const text = draft;
+    const reply = replyTo;
+    isSending.current = true;
+    setSending(true);
+    // Cleared now, so that whatever is typed while this sends stays in the box.
+    setDraft("");
+    setReplyTo(null);
+    draftInputRef.current?.focus();
     try {
       const item = await api<Message>("/api/messages", {
         method: "POST",
         body: JSON.stringify({
           conversationId,
           authorSideId: current.id,
-          body: draft,
-          replyToMessageId: replyTo?.id,
+          body: text,
+          replyToMessageId: reply?.id,
         }),
       });
-      shouldScrollToBottom.current = true;
-      setMessages((all) => [...all, item]);
-      setDraft("");
-      setReplyTo(null);
-      draftInputRef.current?.focus();
+      sentCount.current += 1;
+      if (openConversationId.current === conversationId) {
+        shouldScrollToBottom.current = true;
+        setMessages((all) =>
+          all.some((message) => message.id === item.id) ? all : [...all, item],
+        );
+      }
     } catch (error) {
-      say(error instanceof Error ? error.message : "Couldn’t save message.");
+      setDraft((typed) => (typed ? `${text} ${typed}` : text));
+      if (openConversationId.current === conversationId)
+        setReplyTo((chosen) => chosen ?? reply);
+      fail(error, reason(error, "Couldn’t save message."));
+    } finally {
+      isSending.current = false;
+      setSending(false);
     }
   }
   async function rename(item: Conversation) {
@@ -439,8 +536,8 @@ export function Journal() {
         all.map((entry) => (entry.id === item.id ? updated : entry)),
       );
       setEditingConversationId(null);
-    } catch {
-      say("Couldn’t rename conversation.");
+    } catch (error) {
+      fail(error, "Couldn’t rename conversation.");
     }
   }
   async function archive(item: Conversation) {
@@ -450,8 +547,8 @@ export function Journal() {
       setConversations(remaining);
       if (conversationId === item.id)
         setConversationId(remaining[0]?.id || null);
-    } catch {
-      say("Couldn’t archive conversation.");
+    } catch (error) {
+      fail(error, "Couldn’t archive conversation.");
     }
   }
   async function removeConversation(item: Conversation) {
@@ -463,8 +560,8 @@ export function Journal() {
       setConversations(remaining);
       if (conversationId === item.id)
         setConversationId(remaining[0]?.id || null);
-    } catch {
-      say("Couldn’t delete conversation.");
+    } catch (error) {
+      fail(error, "Couldn’t delete conversation.");
     }
   }
   async function reorder(sourceId: string, destinationId: string) {
@@ -483,9 +580,9 @@ export function Journal() {
         method: "PATCH",
         body: JSON.stringify({ order: next.map((item) => item.id) }),
       });
-    } catch {
+    } catch (error) {
       setConversations(conversations);
-      say("Couldn’t reorder conversations.");
+      fail(error, "Couldn’t reorder conversations.");
     }
   }
   async function deleteMessage(message: Message) {
@@ -493,8 +590,9 @@ export function Journal() {
     try {
       await api(`/api/messages/${message.id}`, { method: "DELETE" });
       setMessages((all) => all.filter((item) => item.id !== message.id));
-    } catch {
-      say("Couldn’t delete message.");
+      setReplyTo((reply) => (reply?.id === message.id ? null : reply));
+    } catch (error) {
+      fail(error, "Couldn’t delete message.");
     }
   }
   async function react(messageId: string, reaction: string) {
@@ -504,9 +602,10 @@ export function Journal() {
         method: "POST",
         body: JSON.stringify({ sideId: current.id, reaction }),
       });
-      await refreshMessages();
-    } catch {
-      say("Couldn’t save reaction.");
+      if (openConversationId.current)
+        await refreshMessages(openConversationId.current);
+    } catch (error) {
+      fail(error, "Couldn’t save reaction.");
     }
     setEmojiOpen(null);
     setReactionMessageId(null);
@@ -533,8 +632,9 @@ export function Journal() {
           </div>
           <p>go ahead, talk to yourself</p>
           <small>
-            Your journal is private. Sign in with the Google account that owns
-            it.
+            {notInvited
+              ? "This Google account isn’t invited to SelfTalk. Try another account."
+              : "Your journal is private. Sign in with the Google account that owns it."}
           </small>
           <button
             className="new-thread"
@@ -811,7 +911,7 @@ export function Journal() {
             <button
               type="submit"
               className="send"
-              disabled={!current}
+              disabled={!current || sending}
               aria-label="Send message"
               onMouseDown={(event) => event.preventDefault()}
             >
