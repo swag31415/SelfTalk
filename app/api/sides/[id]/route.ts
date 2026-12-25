@@ -1,20 +1,24 @@
-import { and, eq } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { eq } from "drizzle-orm";
+import { badRequest, notFound, readJson, route } from "@/lib/api";
+import { write } from "@/lib/db";
 import { journalSides } from "@/lib/db/schema";
-import { ownerId, unauthorized } from "@/lib/api";
-import { sidesForOwner } from "@/lib/journal-sides";
+import { cleanName, ensureSides, publicSide, renameSides } from "@/lib/journal-sides";
 
-export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const owner = await ownerId();
-  if (!owner) return unauthorized();
-  const id = (await params).id;
-  await sidesForOwner(owner);
-  const [side] = await db.select().from(journalSides).where(and(eq(journalSides.id, id), eq(journalSides.ownerId, owner))).limit(1);
-  if (!side) return Response.json({ error: "Not found" }, { status: 404 });
-  const body = await request.json();
-  const isEnabled = body.isEnabled ? 1 : 0;
-  const enabled = await db.select({ id: journalSides.id }).from(journalSides).where(and(eq(journalSides.ownerId, owner), eq(journalSides.isEnabled, 1)));
-  if (!isEnabled && side.isEnabled && enabled.length <= 1) return Response.json({ error: "Keep at least one side available" }, { status: 400 });
-  const [updated] = await db.update(journalSides).set({ isEnabled }).where(eq(journalSides.id, id)).returning();
-  return Response.json(updated);
-}
+export const PATCH = route(async ({ owner, id, request }) => {
+  const input = await readJson(request);
+  if (input.name === undefined && input.isEnabled === undefined) throw badRequest("Send a name or isEnabled to change");
+  if (input.isEnabled !== undefined && ![true, false, 0, 1].includes(input.isEnabled as boolean)) throw badRequest("isEnabled must be true or false");
+  const updated = await write(async (tx) => {
+    const sides = await ensureSides(tx, owner);
+    const side = sides.find((item) => item.id === id);
+    if (!side) throw notFound();
+    if (input.name !== undefined) await renameSides(tx, sides, new Map([[id, cleanName(input.name, side.paletteKey)]]));
+    if (input.isEnabled !== undefined) {
+      if (!input.isEnabled && side.isEnabled && sides.filter((item) => item.isEnabled).length <= 1) throw badRequest("Keep at least one side available");
+      await tx.update(journalSides).set({ isEnabled: input.isEnabled ? 1 : 0 }).where(eq(journalSides.id, id));
+    }
+    const [row] = await tx.select().from(journalSides).where(eq(journalSides.id, id));
+    return row;
+  });
+  return Response.json(publicSide(updated));
+});

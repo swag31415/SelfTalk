@@ -1,24 +1,34 @@
-import { and, asc, desc, eq, isNull } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { and, eq, isNull } from "drizzle-orm";
+import { badRequest, checkOrder, readJson, route } from "@/lib/api";
+import { updateConversation } from "@/lib/conversation-state";
+import { getConversation, listConversations } from "@/lib/conversations";
+import { db, write } from "@/lib/db";
 import { conversations } from "@/lib/db/schema";
-import { ownerId, unauthorized } from "@/lib/api";
+import { TITLE_MAX, truncate, UNTITLED } from "@/lib/text";
 
-export async function GET(request: Request) {
-  const owner = await ownerId(); if (!owner) return unauthorized();
-  const archived = new URL(request.url).searchParams.get("archived") === "true";
-  return Response.json(await db.select().from(conversations).where(and(eq(conversations.ownerId, owner), archived ? undefined : isNull(conversations.archivedAt))).orderBy(asc(conversations.position), desc(conversations.updatedAt)));
-}
-export async function POST(request: Request) {
-  const owner = await ownerId(); if (!owner) return unauthorized();
-  const { title } = await request.json(); const conversation = { id: crypto.randomUUID(), ownerId: owner, title: String(title || "Untitled conversation").trim().slice(0, 120) || "Untitled conversation", position: 0 };
-  await db.insert(conversations).values(conversation); return Response.json(conversation, { status: 201 });
-}
-export async function PATCH(request: Request) {
-  const owner = await ownerId(); if (!owner) return unauthorized();
-  const order = (await request.json()).order;
-  if (!Array.isArray(order) || order.some((id) => typeof id !== "string")) return Response.json({ error: "Invalid conversation order" }, { status: 400 });
-  const owned = await db.select({ id: conversations.id }).from(conversations).where(and(eq(conversations.ownerId, owner), isNull(conversations.archivedAt)));
-  if (order.length !== owned.length || new Set(order).size !== order.length || order.some((id) => !owned.some((item) => item.id === id))) return Response.json({ error: "Invalid conversation order" }, { status: 400 });
-  await Promise.all(order.map((id, position) => db.update(conversations).set({ position }).where(eq(conversations.id, id))));
+export const GET = route(async ({ owner, request }) => {
+  const query = new URL(request.url).searchParams;
+  return Response.json(await listConversations(db, owner, { archived: query.get("archived") === "true", manual: query.get("sort") === "manual" }));
+});
+
+export const POST = route(async ({ owner, request }) => {
+  const input = await readJson(request);
+  if (input.title !== undefined && input.title !== null && typeof input.title !== "string") throw badRequest("A title must be text");
+  const title = truncate((input.title ?? "").trim(), TITLE_MAX);
+  const id = crypto.randomUUID();
+  // Without a title, the first message names the conversation.
+  await write(async (tx) => { await tx.insert(conversations).values({ id, ownerId: owner, title: title || UNTITLED, titleAuto: !title }); });
+  return Response.json(await getConversation(owner, id), { status: 201 });
+});
+
+/** Saves the manual order of the pinned conversations, or of all of them (today's interface). */
+export const PATCH = route(async ({ owner, request }) => {
+  const input = await readJson(request);
+  const order = await write(async (tx) => {
+    const active = await tx.select({ id: conversations.id, pinnedAt: conversations.pinnedAt }).from(conversations).where(and(eq(conversations.ownerId, owner), isNull(conversations.archivedAt)));
+    const ids = checkOrder(input.order, active.filter((item) => item.pinnedAt).map((item) => item.id), active.map((item) => item.id));
+    for (const [position, id] of ids.entries()) await updateConversation(tx, id, { position });
+    return ids;
+  });
   return Response.json({ order });
-}
+});

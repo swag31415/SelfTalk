@@ -1,2 +1,20 @@
-import { and, eq } from "drizzle-orm"; import { db } from "@/lib/db"; import { journalSides, messageReactions, messages } from "@/lib/db/schema"; import { ownedConversation, ownerId, unauthorized } from "@/lib/api";
-export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) { const owner = await ownerId(); if (!owner) return unauthorized(); const [message] = await db.select().from(messages).where(eq(messages.id, (await params).id)).limit(1); if (!message || !(await ownedConversation(message.conversationId))) return Response.json({ error: "Not found" }, { status: 404 }); const { sideId, reaction } = await request.json(); const [side] = await db.select().from(journalSides).where(and(eq(journalSides.id, String(sideId)), eq(journalSides.ownerId, owner), eq(journalSides.isEnabled, 1))).limit(1); if (!side) return Response.json({ error: "Choose an available side" }, { status: 400 }); const value = String(reaction || "").slice(0, 12); if (!value) return Response.json({ error: "A reaction is required" }, { status: 400 }); const existing = await db.select().from(messageReactions).where(and(eq(messageReactions.messageId, message.id), eq(messageReactions.sideId, side.id), eq(messageReactions.reaction, value))).limit(1); if (existing[0]) await db.delete(messageReactions).where(and(eq(messageReactions.messageId, message.id), eq(messageReactions.sideId, side.id), eq(messageReactions.reaction, value))); else await db.insert(messageReactions).values({ messageId: message.id, sideId: side.id, reaction: value }); return Response.json({ active: !existing[0] }); }
+import { and, eq } from "drizzle-orm";
+import { badRequest, enabledSide, notFound, ownedMessage, readJson, route } from "@/lib/api";
+import { write } from "@/lib/db";
+import { messageReactions } from "@/lib/db/schema";
+import { oneGrapheme } from "@/lib/text";
+
+/** Adds the reaction, or removes it if this side already reacted that way. */
+export const POST = route(async ({ owner, id, request }) => {
+  const input = await readJson(request);
+  const active = await write(async (tx) => {
+    if ((await ownedMessage(tx, owner, id)).deletedAt) throw notFound();
+    const side = await enabledSide(tx, owner, input.sideId);
+    const reaction = oneGrapheme(input.reaction);
+    if (!reaction) throw badRequest("A reaction must be a single emoji");
+    const removed = await tx.delete(messageReactions).where(and(eq(messageReactions.messageId, id), eq(messageReactions.sideId, side.id), eq(messageReactions.reaction, reaction))).returning();
+    if (!removed.length) await tx.insert(messageReactions).values({ messageId: id, sideId: side.id, reaction });
+    return !removed.length;
+  });
+  return Response.json({ active });
+});
