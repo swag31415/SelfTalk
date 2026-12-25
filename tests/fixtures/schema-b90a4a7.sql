@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY NOT NULL, name text, email text UNIQUE, email_verified integer, image text);
+CREATE TABLE IF NOT EXISTS accounts (user_id text NOT NULL, type text NOT NULL, provider text NOT NULL, provider_account_id text NOT NULL, refresh_token text, access_token text, expires_at integer, token_type text, scope text, id_token text, session_state text, UNIQUE(provider, provider_account_id));
+CREATE TABLE IF NOT EXISTS sessions (session_token text PRIMARY KEY NOT NULL, user_id text NOT NULL, expires integer NOT NULL);
+CREATE TABLE IF NOT EXISTS verification_tokens (identifier text NOT NULL, token text NOT NULL, expires integer NOT NULL, UNIQUE(identifier, token));
+CREATE TABLE IF NOT EXISTS journal_sides (id text PRIMARY KEY NOT NULL, owner_id text NOT NULL, color text NOT NULL, name text NOT NULL, position integer NOT NULL, is_enabled integer NOT NULL DEFAULT 1, created_at integer NOT NULL, archived_at integer, UNIQUE(owner_id, name));
+CREATE TABLE IF NOT EXISTS conversations (id text PRIMARY KEY NOT NULL, owner_id text NOT NULL, title text NOT NULL, position integer NOT NULL DEFAULT 0, archived_at integer, created_at integer NOT NULL, updated_at integer NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (id text PRIMARY KEY NOT NULL, conversation_id text NOT NULL, author_side_id text NOT NULL, body text NOT NULL, kind text NOT NULL DEFAULT 'text', reply_to_message_id text, thread_root_id text, edited_at integer, deleted_at integer, created_at integer NOT NULL);
+CREATE TABLE IF NOT EXISTS message_reactions (message_id text NOT NULL, side_id text NOT NULL, reaction text NOT NULL, created_at integer NOT NULL, UNIQUE(message_id, side_id, reaction));
+CREATE TABLE IF NOT EXISTS preferences (owner_id text PRIMARY KEY NOT NULL, appearance text NOT NULL DEFAULT 'system', install_dismissed integer);
