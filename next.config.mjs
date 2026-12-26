@@ -19,7 +19,9 @@ const contentSecurityPolicy = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
-  experimental: { cpus: 1 },
+  devIndicators: false,
+  agentRules: false,
+  experimental: { cpus: 1, agentUpgrade: false },
   // Nothing uses the image optimizer, so keep its endpoint off.
   images: { unoptimized: true },
   headers: async () => [{

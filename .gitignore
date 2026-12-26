@@ -42,3 +42,7 @@ yarn-error.*
 *.apk
 *.aab
 *.ipa
+
+# Browser verification output
+/test-results/
+/playwright-report/
