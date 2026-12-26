@@ -316,6 +316,10 @@ export function Journal() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
+  const [undo, setUndo] = useState<{id:string; until:number; kind:"messages"|"conversations"}|null>(null);
+  useEffect(() => { if (!undo) return; const timer = window.setTimeout(() => setUndo(null), Math.max(0, undo.until - Date.now())); return () => window.clearTimeout(timer); }, [undo]);
+  const [onboarding, setOnboarding] = useState(false);
+  const [chosen, setChosen] = useState<Record<string,string>>({});
   const [sidesOpen, setSidesOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState<"draft" | "reaction" | null>(null);
   const [reactionMessageId, setReactionMessageId] = useState<string | null>(
@@ -379,26 +383,17 @@ export function Journal() {
         return setAuthRequired(true);
       }
       setAccount(session);
+      const preferences = await api<{appearance:string;mirrorFlip:boolean}>("/api/preferences");
+      document.documentElement.dataset.appearance = preferences.appearance;
+      document.documentElement.dataset.animate = String(preferences.mirrorFlip);
       const unsent = takeDraft(session.user.email);
       if (unsent) setDraft((typed) => typed || unsent);
-      let loadedSides = await api<Side[]>("/api/sides");
-      if (!loadedSides.some((side) => side.isEnabled)) {
-        // Until there is an onboarding screen, new people start with every side on, as before.
-        await api("/api/onboarding", {
-          method: "POST",
-          body: JSON.stringify({
-            sides: FIXED_SIDES.map((side) => ({ paletteKey: side.key })),
-          }),
-        }).catch((error) => {
-          // Another tab got there first.
-          if (!(error instanceof RequestError && error.status === 409)) throw error;
-        });
-        loadedSides = await api<Side[]>("/api/sides");
-      }
+      const loadedSides = await api<Side[]>("/api/sides");
       const loadedConversations = await api<Conversation[]>(
         "/api/conversations?sort=manual",
       );
       setSides(loadedSides);
+      setOnboarding(!loadedSides.some(side => side.isEnabled));
       setCurrentId(
         (id) => id || loadedSides.find((side) => side.isEnabled)?.id || null,
       );
@@ -549,6 +544,7 @@ export function Journal() {
       await api(`/api/conversations/${item.id}/archive`, { method: "POST" });
       const remaining = conversations.filter((entry) => entry.id !== item.id);
       setConversations(remaining);
+      setUndo({id:item.id,until:Date.now()+10000,kind:"conversations"});
       if (conversationId === item.id)
         setConversationId(remaining[0]?.id || null);
     } catch (error) {
@@ -590,9 +586,10 @@ export function Journal() {
     }
   }
   async function deleteMessage(message: Message) {
-    if (!window.confirm("Delete this message?")) return;
+
     try {
-      await api(`/api/messages/${message.id}`, { method: "DELETE" });
+      const deleted = await api<{restoreUntil:string}>(`/api/messages/${message.id}`, { method: "DELETE" });
+      setUndo({id:message.id,until:Date.parse(deleted.restoreUntil),kind:"messages"});
       setMessages((all) => all.filter((item) => item.id !== message.id));
       setReplyTo((reply) => (reply?.id === message.id ? null : reply));
     } catch (error) {
@@ -655,6 +652,7 @@ export function Journal() {
         </section>
       </main>
     );
+  if (onboarding) return <main className="shell settings-shell"><section className="settings-card"><h1>Every side gets a bird.</h1><p>Pick at least two sides. Give them names that feel like you.</p><div className="sides-grid">{FIXED_SIDES.map(side => <div key={side.key}><button className="side-tile" aria-pressed={side.key in chosen} onClick={() => setChosen(previous => { const next = {...previous}; if(side.key in next) delete next[side.key]; else next[side.key] = side.key; return next; })}><Bird side={{paletteKey:side.key}} />{side.key}</button>{side.key in chosen && <input aria-label={side.key + " name"} maxLength={24} value={chosen[side.key]} onChange={event => setChosen({...chosen,[side.key]:event.target.value})}/>}</div>)}</div><button className="new-thread" disabled={Object.keys(chosen).length < 2} onClick={async () => {try {await api("/api/onboarding",{method:"POST",body:JSON.stringify({sides:Object.entries(chosen).map(([paletteKey,name])=>({paletteKey,name}))})}); await load();}catch(error){fail(error,"Couldn’t save your sides.");}}}>Start talking</button>{notice && <p role="status">{notice}</p>}</section></main>;
   const theme = {
     "--accent": current?.color || "#8179c4",
   } as React.CSSProperties;
@@ -939,6 +937,7 @@ export function Journal() {
       <button className="side-manager" onClick={() => setSidesOpen(true)}>
         Sides · {enabledSides.length} available
       </button>
+      {undo && <div className="toast" role="status">Removed <button onClick={async () => {try{await api(`/api/${undo.kind}/${undo.id}/restore`,{method:"POST"});setUndo(null);await load();if(conversationId)await refreshMessages(conversationId);}catch(error){fail(error,"Undo expired.");setUndo(null);}}}>Undo</button></div>}
       {notice && <p className="toast">{notice}</p>}
       {sidesOpen && (
         <div className="modal-backdrop" onClick={() => setSidesOpen(false)}>
@@ -959,7 +958,8 @@ export function Journal() {
               always stay here.
             </p>
             <div className="sides-grid">
-              {sides.map((side) => (
+              {sides.map((side, index) => (
+                <div key={side.id}><Bird side={side}/><input aria-label={`Name ${side.paletteKey || side.name}`} defaultValue={side.name} maxLength={24} onBlur={async event => {try{const updated = await api<Side>(`/api/sides/${side.id}`,{method:"PATCH",body:JSON.stringify({name:event.target.value})});setSides(all=>all.map(item=>item.id===side.id?updated:item));}catch(error){fail(error,"Couldn’t rename side.");}}}/>
                 <button
                   key={side.id}
                   className={`side-tile ${side.isEnabled ? "enabled" : "disabled"} ${side.id === current?.id ? "current" : ""}`}
@@ -967,8 +967,8 @@ export function Journal() {
                   aria-pressed={Boolean(side.isEnabled)}
                   onClick={() => void toggleSide(side)}
                 >
-                  {side.name}
-                </button>
+                  {side.isEnabled ? "Send away" : "Add to rail"}
+                </button><button disabled={index===0} onClick={async()=>{const next=[...sides];[next[index-1],next[index]]=[next[index],next[index-1]];try{await api("/api/sides/order",{method:"PATCH",body:JSON.stringify({order:next.map(item=>item.id)})});setSides(next);}catch(error){fail(error,"Couldn’t reorder sides.");}}}>Move earlier</button><button disabled={index===sides.length-1} onClick={async()=>{const next=[...sides];[next[index],next[index+1]]=[next[index+1],next[index]];try{await api("/api/sides/order",{method:"PATCH",body:JSON.stringify({order:next.map(item=>item.id)})});setSides(next);}catch(error){fail(error,"Couldn’t reorder sides.");}}}>Move later</button></div>
               ))}
             </div>
           </section>
