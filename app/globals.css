@@ -794,3 +794,16 @@ button {
   .close { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; }
   .toast { bottom: calc(18px + env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); }
 }
+/* Telegraph Hill materials. */
+:root{--bg:#DDA99D;--panel:#F0EEE7;--panel-2:#F0EEE7;--line:#6A4E46;--text:#2A2320;--muted:#4E3A34;--accent:#9C4A2A}
+.shell{background:var(--bg);--panel:#F0EEE7;--panel-2:#F0EEE7;--line:#6A4E46;--muted:#4E3A34}
+.shell .messages{background:var(--bg)}
+.shell .library,.auth-gate{background:#E9A46B}
+.shell .appbar,.shell .chat-header{background:var(--bg)}
+button,input,textarea{min-height:44px}button{color:inherit}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+.brand,.persona b,h1,h2{font-family:'Bricolage Grotesque',sans-serif;letter-spacing:-.02em}.brand span{font-weight:500;color:inherit!important}
+.app-layout{grid-template-columns:300px minmax(0,1fr)}.chat{min-width:0}.messages{padding:28px max(20px,calc((100% - 800px)/2)) 105px}.message{max-width:82%;filter:none!important;animation:none;overflow-wrap:anywhere}.bubble{background:var(--panel)!important;color:var(--text);border-radius:0!important;font-size:15.5px}.message-name{display:block;font-size:12.5px;margin-bottom:5px}.message-bird{position:absolute;left:-40px;top:2px}.right .message-bird{left:auto;right:-40px}.message-entry{padding:0 40px}.message small{color:var(--muted)}
+.perch{position:relative;background:#C8704A;padding:14px max(12px,calc((100% - 800px)/2)) 24px}.perched{position:absolute;right:max(12px,calc((100% - 800px)/2));top:-86px;pointer-events:none;animation:land .26s ease}.bird-tile{background:#F0EEE7;flex:none}.side-rail{display:flex;gap:4px;overflow:auto;margin-right:58px;margin-bottom:10px}.side-rail button{display:flex;align-items:center;gap:6px;flex:none;border:0;background:#e3ba9e;padding:4px}.side-rail button[aria-checked=true]{background:var(--panel);font-weight:750}.composer{padding:4px;border:0;background:var(--panel)!important}.shell .composer input{border:0;border-radius:0;color:var(--text)}.composer>.icon-button{display:none}.send,.cycler{border-radius:0;color:var(--text)!important}.shell .send,.new-thread{background:#9C4A2A!important;color:#F0EEE7}.auth-card{box-shadow:none;border:0;border-radius:0;background:transparent;text-align:center;justify-items:center}.auth-card img{max-width:100%;height:auto}.thread,.thread small,.quiet-button,.archive,.search input,.mobile-back{color:var(--text)}.thread-row.selected,.thread-row:hover,.thread-actions{background:#F0EEE7}.side-modal{background:var(--bg);border-radius:0;box-shadow:none}.sides-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.side-tile{border-radius:0}.settings-card{box-shadow:none;border-radius:0}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@keyframes land{from{opacity:0;translate:10px -20px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:720px){.app-layout{display:block}.messages{padding:20px 12px 105px}.chat-header{flex-wrap:wrap;height:auto;min-height:64px}.chat-search{max-width:42%}.composer{gap:2px}.message-entry{padding:0 36px}.message{max-width:100%}.perch{padding-bottom:calc(14px + env(safe-area-inset-bottom))}}

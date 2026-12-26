@@ -33,9 +33,11 @@ import {
   useState,
 } from "react";
 import { FIXED_SIDES } from "@/lib/sides";
+import { Bird } from "./bird";
 import { InstallButton } from "./install-button";
 
 type Side = {
+  paletteKey?: string | null;
   id: string;
   name: string;
   color: string;
@@ -221,9 +223,10 @@ function MessageItem({
     minute: "2-digit",
   }).format(new Date(message.createdAt));
   return (
-    <article
+    <article aria-label={author?.name || "Side"}
       className={`message ${isCurrent ? "right" : "left"} group-${position} ${swipeDistance ? "swiping" : ""}`}
     >
+      <span className="message-bird"><Bird side={author} flip={isCurrent} /></span>
       <span className="swipe-reply-indicator" aria-hidden="true">
         <Reply size={13} />
       </span>
@@ -241,7 +244,7 @@ function MessageItem({
           onToggleActions();
         }}
         style={{
-          background: author?.color,
+          
           transform: swipeDistance ? `translateX(${swipeDistance}px)` : undefined,
         }}
         aria-label={`${message.body}. Sent ${new Intl.DateTimeFormat(undefined, {
@@ -249,6 +252,7 @@ function MessageItem({
           timeStyle: "short",
         }).format(new Date(message.createdAt))}`}
       >
+        <b className="message-name">{author?.name}</b>
         {message.replyToMessageId && (
           <span className={`reply ${reply ? "" : "unavailable"}`}>
             {reply ? (
@@ -627,6 +631,7 @@ export function Journal() {
     return (
       <main ref={shellRef} className="shell auth-gate">
         <section className="auth-card">
+          <img src="/telegraph/icon-1024.png" alt="A conure talking in blocks" width="240" height="240" />
           <div className="brand">
             Self<span>Talk</span>
           </div>
@@ -645,7 +650,7 @@ export function Journal() {
             }}
           >
             <LogIn size={18} />{" "}
-            {signingIn ? "Opening Google…" : "Sign in with Google"}
+            {signingIn ? "Opening Google…" : "Continue with Google"}
           </button>
         </section>
       </main>
@@ -844,6 +849,7 @@ export function Journal() {
               <p className="empty">go ahead, talk to yourself</p>
             )}
           </div>
+          <div className="perch"><span key={current?.id} className="perched"><Bird side={current} full flip /></span><div className="side-rail" role="radiogroup" aria-label="Who is talking">{enabledSides.map(side => <button key={side.id} type="button" role="radio" aria-checked={side.id === current?.id} aria-label={side.name} onClick={() => setCurrentId(side.id)}><Bird side={side}/>{side.id === current?.id && side.name}</button>)}</div><span className="sr-only" role="status">Writing as {current?.name}</span>
           <form className="composer" onSubmit={send}>
             {replyTo && (
               <div className="replying-to">
@@ -917,7 +923,7 @@ export function Journal() {
             >
               <Send size={18} />
             </button>
-          </form>
+          </form></div>
           {emojiOpen === "reaction" && (
             <div className="reaction-picker">
               <EmojiPicker
