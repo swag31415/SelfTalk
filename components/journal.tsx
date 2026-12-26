@@ -162,6 +162,8 @@ type MessageItemProps = {
   onReply: () => void;
   onReact: () => void;
   onDelete: () => void;
+  onEdit: () => void;
+  onReassign: () => void;
   onReactToExisting: (reaction: string) => void;
 };
 
@@ -177,6 +179,8 @@ function MessageItem({
   onReply,
   onReact,
   onDelete,
+  onEdit,
+  onReassign,
   onReactToExisting,
 }: MessageItemProps) {
   const gesture = useRef({ pointerId: -1, startX: 0, startY: 0, swiping: false });
@@ -267,7 +271,7 @@ function MessageItem({
         {message.body}
       </button>
       {expanded && (
-        <div className="message-actions">
+        <div className="message-actions"><button onClick={onEdit}>Edit</button><button onClick={onReassign}>Say as current side</button><button onClick={() => void navigator.clipboard.writeText(message.body)}>Copy</button>
           <button aria-label="Reply" onClick={onReply}>
             <Reply size={14} />
           </button>
@@ -837,6 +841,8 @@ export function Journal() {
                       setReactionMessageId(message.id);
                       setEmojiOpen("reaction");
                     }}
+                    onEdit={async () => {const body=window.prompt("Edit message",message.body);if(body===null)return;try{await api(`/api/messages/${message.id}`,{method:"PATCH",body:JSON.stringify({body})});if(conversationId)await refreshMessages(conversationId);}catch(error){fail(error,"Couldn’t edit message.");}}}
+                    onReassign={async () => {if(!current)return;try{await api(`/api/messages/${message.id}`,{method:"PATCH",body:JSON.stringify({authorSideId:current.id})});if(conversationId)await refreshMessages(conversationId);}catch(error){fail(error,"Couldn’t change side.");}}}
                     onDelete={() => void deleteMessage(message)}
                     onReactToExisting={(reaction) => void react(message.id, reaction)}
                   />
