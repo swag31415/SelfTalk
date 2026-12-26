@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ui:sandbox": "node scripts/ui-sandbox.mjs",
+    "test:ui": "playwright test"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.1",
@@ -22,6 +24,9 @@
     "react-dom": "19.2.3"
   },
   "devDependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@playwright/test": "^1.58.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^22.20.8",
     "@types/react": "^19",

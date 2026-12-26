@@ -5,8 +5,8 @@ const isDev = process.env.NODE_ENV === "development";
 const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self'",
   // Google profile pictures, and the emoji picker's images.
   "img-src 'self' data: blob: https://*.googleusercontent.com https://cdn.jsdelivr.net",
   "connect-src 'self'",
@@ -19,6 +19,9 @@ const contentSecurityPolicy = [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
+  devIndicators: false,
+  agentRules: false,
+  experimental: { cpus: 1, agentUpgrade: false },
   // Nothing uses the image optimizer, so keep its endpoint off.
   images: { unoptimized: true },
   headers: async () => [{

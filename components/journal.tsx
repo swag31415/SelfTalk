@@ -7,14 +7,10 @@ import EmojiPicker, {
   Theme,
 } from "emoji-picker-react";
 import {
-  Archive,
   ArrowLeft,
   ArrowLeftRight,
-  CirclePlus,
   FileUp,
-  GripVertical,
   LogIn,
-  Pencil,
   Reply,
   Search,
   Send,
@@ -31,23 +27,31 @@ import {
   useMemo,
   useRef,
   useState,
+  useCallback,
 } from "react";
 import { FIXED_SIDES } from "@/lib/sides";
+import { nameColor } from "@/lib/bird-colors";
+import { SideManager } from "./side-manager";
+import { Library } from "./library";
+import { Bird } from "./bird";
 import { InstallButton } from "./install-button";
 
 type Side = {
+  paletteKey?: string | null;
   id: string;
   name: string;
   color: string;
   position: number;
   isEnabled: number;
 };
-type Conversation = { id: string; title: string };
+type Conversation = { id: string; title: string; lastSideId?: string | null };
 type Reaction = { messageId: string; sideId: string; reaction: string };
 type Message = {
   id: string;
   authorSideId: string;
   body: string;
+  conversationTitle?: string;
+  editedAt?: string | null;
   createdAt: string;
   replyToMessageId?: string | null;
   reactions?: Reaction[];
@@ -82,9 +86,11 @@ function canGroup(previous: Message, message: Message) {
 }
 
 function groupPosition(messages: Message[], index: number): GroupPosition {
-  const joinsPrevious = index > 0 && canGroup(messages[index - 1], messages[index]);
+  const joinsPrevious =
+    index > 0 && canGroup(messages[index - 1], messages[index]);
   const joinsNext =
-    index < messages.length - 1 && canGroup(messages[index], messages[index + 1]);
+    index < messages.length - 1 &&
+    canGroup(messages[index], messages[index + 1]);
   if (joinsPrevious && joinsNext) return "middle";
   if (joinsPrevious) return "last";
   if (joinsNext) return "first";
@@ -153,6 +159,7 @@ type MessageItemProps = {
   position: GroupPosition;
   isCurrent: boolean;
   author?: Side;
+  writer?: Side;
   reply?: Message;
   replyAuthor?: Side;
   expanded: boolean;
@@ -160,6 +167,8 @@ type MessageItemProps = {
   onReply: () => void;
   onReact: () => void;
   onDelete: () => void;
+  onEdit: () => void;
+  onReassign: () => void;
   onReactToExisting: (reaction: string) => void;
 };
 
@@ -168,6 +177,7 @@ function MessageItem({
   position,
   isCurrent,
   author,
+  writer,
   reply,
   replyAuthor,
   expanded,
@@ -175,9 +185,16 @@ function MessageItem({
   onReply,
   onReact,
   onDelete,
+  onEdit,
+  onReassign,
   onReactToExisting,
 }: MessageItemProps) {
-  const gesture = useRef({ pointerId: -1, startX: 0, startY: 0, swiping: false });
+  const gesture = useRef({
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    swiping: false,
+  });
   const didSwipe = useRef(false);
   const [swipeDistance, setSwipeDistance] = useState(0);
   const finishSwipe = (shouldReply = false) => {
@@ -222,8 +239,20 @@ function MessageItem({
   }).format(new Date(message.createdAt));
   return (
     <article
+      style={
+        {
+          "--name-day": nameColor(author?.paletteKey || "Coral"),
+          "--name-night": nameColor(author?.paletteKey || "Coral", true),
+        } as React.CSSProperties
+      }
+      aria-label={author?.name || "Side"}
       className={`message ${isCurrent ? "right" : "left"} group-${position} ${swipeDistance ? "swiping" : ""}`}
     >
+      <span
+        className={`message-bird ${position === "middle" || position === "last" ? "group-continuation" : ""}`}
+      >
+        <Bird side={author} flip={isCurrent} />
+      </span>
       <span className="swipe-reply-indicator" aria-hidden="true">
         <Reply size={13} />
       </span>
@@ -241,14 +270,21 @@ function MessageItem({
           onToggleActions();
         }}
         style={{
-          background: author?.color,
-          transform: swipeDistance ? `translateX(${swipeDistance}px)` : undefined,
+          transform: swipeDistance
+            ? `translateX(${swipeDistance}px)`
+            : undefined,
         }}
-        aria-label={`${message.body}. Sent ${new Intl.DateTimeFormat(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        }).format(new Date(message.createdAt))}`}
+        aria-label={`${message.body}. Sent ${new Intl.DateTimeFormat(
+          undefined,
+          {
+            dateStyle: "medium",
+            timeStyle: "short",
+          },
+        ).format(new Date(message.createdAt))}`}
       >
+        {(position === "single" || position === "first") && (
+          <b className="message-name">{author?.name}</b>
+        )}
         {message.replyToMessageId && (
           <span className={`reply ${reply ? "" : "unavailable"}`}>
             {reply ? (
@@ -263,34 +299,80 @@ function MessageItem({
         {message.body}
       </button>
       {expanded && (
-        <div className="message-actions">
+        <div
+          className="message-actions"
+          role="group"
+          aria-label="Message actions"
+        >
+          <div className="action-writer">
+            React as <Bird side={writer} />
+            {writer?.name}
+          </div>
+          <div
+            className="quick-reactions"
+            aria-label="React as the writing side"
+          >
+            {["❤️", "😂", "🤔", "😢", "👍", "🙏"].map((emoji) => (
+              <button
+                key={emoji}
+                aria-label={`React ${emoji}`}
+                onClick={() => onReactToExisting(emoji)}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+          <div className="action-selected">
+            <Bird side={author} />
+            <span>
+              <b>{author?.name}</b>
+              <p>{message.body}</p>
+            </span>
+          </div>
+          <button onClick={onEdit}>Edit</button>
+          <button onClick={onReassign}>Say it as another side</button>
+          <button
+            onClick={() => void navigator.clipboard.writeText(message.body)}
+          >
+            Copy
+          </button>
           <button aria-label="Reply" onClick={onReply}>
-            <Reply size={14} />
+            <Reply size={14} /> Reply
           </button>
           <button aria-label="React" onClick={onReact}>
-            <Smile size={14} />
+            <Smile size={14} /> More reactions
           </button>
           <button aria-label="Delete message" onClick={onDelete}>
-            <Trash2 size={14} />
+            <Trash2 size={14} /> Delete
           </button>
+          <button onClick={onToggleActions}>Cancel</button>
         </div>
       )}
-      {expanded && (message.reactions?.length || 0) > 0 && (
+      {(message.reactions?.length || 0) > 0 && (
         <div className="reaction-list">
-          {[...new Set(message.reactions?.map((reaction) => reaction.reaction))].map(
-            (reaction) => (
-              <button
-                className="reaction"
-                key={reaction}
-                onClick={() => onReactToExisting(reaction!)}
-              >
-                {reaction} {message.reactions?.filter((item) => item.reaction === reaction).length}
-              </button>
-            ),
-          )}
+          {[
+            ...new Set(message.reactions?.map((reaction) => reaction.reaction)),
+          ].map((reaction) => (
+            <button
+              className="reaction"
+              key={reaction}
+              onClick={() => onReactToExisting(reaction!)}
+            >
+              {reaction}{" "}
+              {
+                message.reactions?.filter((item) => item.reaction === reaction)
+                  .length
+              }
+            </button>
+          ))}
         </div>
       )}
-      {position === "single" || position === "last" ? <small>{time}</small> : null}
+      {position === "single" || position === "last" ? (
+        <small>
+          {time}
+          {message.editedAt ? " · edited" : ""}
+        </small>
+      ) : null}
     </article>
   );
 }
@@ -298,7 +380,7 @@ function MessageItem({
 export function Journal() {
   const router = useRouter();
   const shellRef = useRef<HTMLElement>(null);
-  const draftInputRef = useRef<HTMLInputElement>(null);
+  const draftInputRef = useRef<HTMLTextAreaElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const shouldScrollToBottom = useRef(false);
   const openConversationId = useRef<string | null>(null);
@@ -312,6 +394,26 @@ export function Journal() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
+  const [undo, setUndo] = useState<{
+    id: string;
+    until: number;
+    kind: "messages" | "conversations";
+  } | null>(null);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(
+      () => setUndo(null),
+      Math.max(0, undo.until - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [undo]);
+  const [hidePreviews, setHidePreviews] = useState(true);
+  const [previousSide, setPreviousSide] = useState<string | null>(null);
+  const [reassigning, setReassigning] = useState<Message | null>(null);
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [keyboard, setKeyboard] = useState(false);
+  const [onboarding, setOnboarding] = useState(false);
+  const [chosen, setChosen] = useState<Record<string, string>>({});
   const [sidesOpen, setSidesOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState<"draft" | "reaction" | null>(null);
   const [reactionMessageId, setReactionMessageId] = useState<string | null>(
@@ -324,13 +426,6 @@ export function Journal() {
   const [account, setAccount] = useState<Account | null>(null);
   const [notice, setNotice] = useState("");
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
-  const [editingConversationId, setEditingConversationId] = useState<
-    string | null
-  >(null);
-  const [editingTitle, setEditingTitle] = useState("");
-  const [draggedConversationId, setDraggedConversationId] = useState<
-    string | null
-  >(null);
   const [mobileView, setMobileView] = useState<"library" | "chat">("library");
   const enabledSides = sides.filter((side) => side.isEnabled);
   const current =
@@ -342,10 +437,23 @@ export function Journal() {
       ),
     [messages, query],
   );
-  const say = (message: string) => {
+  const say = useCallback((message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2800);
-  };
+  }, []);
+  const chooseSide = useCallback(
+    (id: string | null) => {
+      if (!id || id === current?.id) return;
+      setPreviousSide(current?.id || null);
+      setCurrentId(id);
+      if (conversationId)
+        void api(`/api/conversations/${conversationId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ lastSideId: id }),
+        }).catch(() => say("Couldn’t save writing side."));
+    },
+    [current?.id, conversationId, say],
+  );
   // Shows sign-in when the session has ended, and a short notice for anything else.
   const fail = (error: unknown, message: string) => {
     if (error instanceof RequestError && [401, 403].includes(error.status)) {
@@ -375,28 +483,28 @@ export function Journal() {
         return setAuthRequired(true);
       }
       setAccount(session);
+      const preferences = await api<{
+        appearance: string;
+        mirrorFlip: boolean;
+        hidePreviews: boolean;
+      }>("/api/preferences");
+      document.documentElement.dataset.appearance = preferences.appearance;
+      setHidePreviews(preferences.hidePreviews);
+      document.documentElement.dataset.animate = String(preferences.mirrorFlip);
       const unsent = takeDraft(session.user.email);
       if (unsent) setDraft((typed) => typed || unsent);
-      let loadedSides = await api<Side[]>("/api/sides");
-      if (!loadedSides.some((side) => side.isEnabled)) {
-        // Until there is an onboarding screen, new people start with every side on, as before.
-        await api("/api/onboarding", {
-          method: "POST",
-          body: JSON.stringify({
-            sides: FIXED_SIDES.map((side) => ({ paletteKey: side.key })),
-          }),
-        }).catch((error) => {
-          // Another tab got there first.
-          if (!(error instanceof RequestError && error.status === 409)) throw error;
-        });
-        loadedSides = await api<Side[]>("/api/sides");
-      }
+      const loadedSides = await api<Side[]>("/api/sides");
       const loadedConversations = await api<Conversation[]>(
         "/api/conversations?sort=manual",
       );
       setSides(loadedSides);
+      setOnboarding(!loadedSides.some((side) => side.isEnabled));
       setCurrentId(
-        (id) => id || loadedSides.find((side) => side.isEnabled)?.id || null,
+        (id) =>
+          id ||
+          loadedConversations[0]?.lastSideId ||
+          loadedSides.find((side) => side.isEnabled)?.id ||
+          null,
       );
       setConversations(loadedConversations);
       setConversationId((id) => id || loadedConversations[0]?.id || null);
@@ -406,6 +514,8 @@ export function Journal() {
     }
   };
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("sides") === "open")
+      setSidesOpen(true);
     void load();
     // Runs once, when the journal opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -425,6 +535,23 @@ export function Journal() {
     if (authRequired && draft.trim() && account?.user?.email)
       saveDraft(account.user.email, draft);
   }, [authRequired, draft, account]);
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSidesOpen((open) => !open);
+      }
+      if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
+        event.preventDefault();
+        const side = enabledSides[Number(event.key) - 1];
+        if (side) {
+          chooseSide(side.id);
+        }
+      }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [enabledSides, current, chooseSide]);
   useEffect(() => {
     if (current && current.id !== currentId) setCurrentId(current.id);
   }, [current, currentId]);
@@ -471,22 +598,23 @@ export function Journal() {
       fail(error, "Couldn’t create conversation.");
     }
   }
-  async function toggleSide(side: Side) {
-    try {
-      const updated = await api<Side>(`/api/sides/${side.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ isEnabled: !side.isEnabled }),
-      });
-      const next = sides.map((item) => (item.id === side.id ? updated : item));
-      setSides(next);
-      if (side.id === currentId && !updated.isEnabled)
-        setCurrentId(next.find((item) => item.isEnabled)?.id || null);
-    } catch (error) {
-      fail(error, reason(error, "Couldn’t update this side."));
-    }
-  }
   async function send(event: FormEvent) {
     event.preventDefault();
+    if (editingMessage) {
+      try {
+        await api(`/api/messages/${editingMessage.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ body: draft }),
+        });
+        setEditingMessage(null);
+        setActiveMessageId(null);
+        setDraft("");
+        if (conversationId) await refreshMessages(conversationId);
+      } catch (error) {
+        fail(error, "Couldn’t edit message.");
+      }
+      return;
+    }
     if (!draft.trim() || !conversationId || !current || isSending.current)
       return;
     const text = draft;
@@ -524,71 +652,17 @@ export function Journal() {
       setSending(false);
     }
   }
-  async function rename(item: Conversation) {
-    const title = editingTitle.trim();
-    if (!title) return setEditingConversationId(null);
-    try {
-      const updated = await api<Conversation>(`/api/conversations/${item.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ title }),
-      });
-      setConversations((all) =>
-        all.map((entry) => (entry.id === item.id ? updated : entry)),
-      );
-      setEditingConversationId(null);
-    } catch (error) {
-      fail(error, "Couldn’t rename conversation.");
-    }
-  }
-  async function archive(item: Conversation) {
-    try {
-      await api(`/api/conversations/${item.id}/archive`, { method: "POST" });
-      const remaining = conversations.filter((entry) => entry.id !== item.id);
-      setConversations(remaining);
-      if (conversationId === item.id)
-        setConversationId(remaining[0]?.id || null);
-    } catch (error) {
-      fail(error, "Couldn’t archive conversation.");
-    }
-  }
-  async function removeConversation(item: Conversation) {
-    if (!window.confirm(`Delete “${item.title}”? This cannot be undone.`))
-      return;
-    try {
-      await api(`/api/conversations/${item.id}`, { method: "DELETE" });
-      const remaining = conversations.filter((entry) => entry.id !== item.id);
-      setConversations(remaining);
-      if (conversationId === item.id)
-        setConversationId(remaining[0]?.id || null);
-    } catch (error) {
-      fail(error, "Couldn’t delete conversation.");
-    }
-  }
-  async function reorder(sourceId: string, destinationId: string) {
-    if (sourceId === destinationId) return;
-    const source = conversations.findIndex((item) => item.id === sourceId);
-    const destination = conversations.findIndex(
-      (item) => item.id === destinationId,
-    );
-    if (source < 0 || destination < 0) return;
-    const next = [...conversations];
-    const [moved] = next.splice(source, 1);
-    next.splice(destination, 0, moved);
-    setConversations(next);
-    try {
-      await api("/api/conversations", {
-        method: "PATCH",
-        body: JSON.stringify({ order: next.map((item) => item.id) }),
-      });
-    } catch (error) {
-      setConversations(conversations);
-      fail(error, "Couldn’t reorder conversations.");
-    }
-  }
   async function deleteMessage(message: Message) {
-    if (!window.confirm("Delete this message?")) return;
     try {
-      await api(`/api/messages/${message.id}`, { method: "DELETE" });
+      const deleted = await api<{ restoreUntil: string }>(
+        `/api/messages/${message.id}`,
+        { method: "DELETE" },
+      );
+      setUndo({
+        id: message.id,
+        until: Date.parse(deleted.restoreUntil),
+        kind: "messages",
+      });
       setMessages((all) => all.filter((item) => item.id !== message.id));
       setReplyTo((reply) => (reply?.id === message.id ? null : reply));
     } catch (error) {
@@ -627,14 +701,20 @@ export function Journal() {
     return (
       <main ref={shellRef} className="shell auth-gate">
         <section className="auth-card">
+          <div className="welcome-art">
+            <span className="welcome-block" />
+            <Bird side={{ paletteKey: "Coral" }} full />
+          </div>
           <div className="brand">
             Self<span>Talk</span>
           </div>
-          <p>go ahead, talk to yourself</p>
+          <p>
+            A journal shaped like a chat, where every side of you gets to talk.
+          </p>
           <small>
             {notInvited
               ? "This Google account isn’t invited to SelfTalk. Try another account."
-              : "Your journal is private. Sign in with the Google account that owns it."}
+              : "Your journal opens only for the account that owns it."}
           </small>
           <button
             className="new-thread"
@@ -645,8 +725,80 @@ export function Journal() {
             }}
           >
             <LogIn size={18} />{" "}
-            {signingIn ? "Opening Google…" : "Sign in with Google"}
+            {signingIn ? "Opening Google…" : "Continue with Google"}
           </button>
+        </section>
+      </main>
+    );
+  if (onboarding)
+    return (
+      <main className="shell settings-shell first-run">
+        <section className="settings-card">
+          <h1>Which sides of you want to talk?</h1>
+          <p>
+            Each side of you gets its own bird. Pick at least two to start, and
+            name them if you know who they are. You can change this any time.
+          </p>
+          <div className="sides-grid">
+            {FIXED_SIDES.map((side) => (
+              <div key={side.key}>
+                <button
+                  className="side-tile"
+                  aria-pressed={side.key in chosen}
+                  onClick={() =>
+                    setChosen((previous) => {
+                      const next = { ...previous };
+                      if (side.key in next) delete next[side.key];
+                      else next[side.key] = side.key;
+                      return next;
+                    })
+                  }
+                >
+                  <Bird side={{ paletteKey: side.key }} />
+                  {side.key}
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="first-run-names">
+            {Object.entries(chosen).map(([key, name]) => (
+              <label key={key}>
+                <Bird side={{ paletteKey: key }} />
+                <span>{key}</span>
+                <input
+                  aria-label={key + " name"}
+                  maxLength={24}
+                  value={name}
+                  onChange={(e) =>
+                    setChosen({ ...chosen, [key]: e.target.value })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <button
+            className="new-thread"
+            disabled={Object.keys(chosen).length < 2}
+            onClick={async () => {
+              try {
+                await api("/api/onboarding", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    sides: Object.entries(chosen).map(([paletteKey, name]) => ({
+                      paletteKey,
+                      name,
+                    })),
+                  }),
+                });
+                await load();
+              } catch (error) {
+                fail(error, "Couldn’t save your sides.");
+              }
+            }}
+          >
+            Start writing
+          </button>
+          {notice && <p role="status">{notice}</p>}
         </section>
       </main>
     );
@@ -681,89 +833,27 @@ export function Journal() {
       </header>
       <div className={`app-layout mobile-${mobileView}`}>
         <aside className="library">
-          <button className="new-thread" onClick={() => void create()}>
-            <CirclePlus size={18} /> New conversation
-          </button>
-          <p className="library-label">Your conversations</p>
-          {conversations.map((item) => (
-            <div
-              className={`thread-row ${item.id === conversationId ? "selected" : ""} ${item.id === draggedConversationId ? "dragging" : ""}`}
-              key={item.id}
-              draggable={editingConversationId !== item.id}
-              onDragStart={(event) => {
-                event.dataTransfer.setData("text/plain", item.id);
-                setDraggedConversationId(item.id);
-              }}
-              onDragEnd={() => setDraggedConversationId(null)}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                void reorder(
-                  event.dataTransfer.getData("text/plain") ||
-                    draggedConversationId ||
-                    "",
-                  item.id,
-                );
-                setDraggedConversationId(null);
-              }}
-            >
-              <button
-                className="drag-handle"
-                aria-label={`Drag ${item.title} to reorder`}
-              >
-                <GripVertical size={15} />
-              </button>
-              {editingConversationId === item.id ? (
-                <form
-                  className="thread-edit"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void rename(item);
-                  }}
-                >
-                  <input
-                    autoFocus
-                    value={editingTitle}
-                    onChange={(event) => setEditingTitle(event.target.value)}
-                    onBlur={() => void rename(item)}
-                  />
-                </form>
-              ) : (
-                <button
-                  className="thread"
-                  onClick={() => {
-                    setConversationId(item.id);
-                    setMobileView("chat");
-                  }}
-                >
-                  <b>{item.title}</b>
-                </button>
-              )}
-              <div className="thread-actions">
-                <button
-                  aria-label="Rename conversation"
-                  onClick={() => {
-                    setEditingConversationId(item.id);
-                    setEditingTitle(item.title);
-                  }}
-                >
-                  <Pencil size={13} />
-                </button>
-                <button
-                  aria-label="Archive conversation"
-                  onClick={() => void archive(item)}
-                >
-                  <Archive size={13} />
-                </button>
-                <button
-                  aria-label="Delete conversation"
-                  onClick={() => void removeConversation(item)}
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            </div>
-          ))}
+          <Library
+            sides={sides}
+            selected={conversationId}
+            hidePreviews={hidePreviews}
+            onError={say}
+            onCreate={() => void create()}
+            onOpen={async (item) => {
+              try {
+                item = await api<Conversation>(`/api/conversations/${item.id}`);
+              } catch (error) {
+                fail(error, "Couldn’t open conversation.");
+                return;
+              }
+              setConversations((all) =>
+                all.some((c) => c.id === item.id) ? all : [...all, item],
+              );
+              setConversationId(item.id);
+              if (item.lastSideId) setCurrentId(item.lastSideId);
+              setMobileView("chat");
+            }}
+          />
         </aside>
         <section className="chat">
           <header className="chat-header">
@@ -777,9 +867,10 @@ export function Journal() {
             <div className="persona">
               <b>
                 {current && <i style={{ background: current.color }} />}
-                {current?.name || "No side available"}
+                {conversations.find((c) => c.id === conversationId)?.title ||
+                  "Conversation name"}
               </b>
-              <small>current side</small>
+              <small>{enabledSides.map((s) => s.name).join(", ")}</small>
             </div>
             <button
               className="mobile-side-manager"
@@ -811,7 +902,8 @@ export function Journal() {
                   className={`message-entry ${message.authorSideId === current?.id ? "right" : "left"} group-${groupPosition(shown, index)}`}
                   key={message.id}
                 >
-                  {(!previous || !isSameDay(previous.createdAt, message.createdAt)) && (
+                  {(!previous ||
+                    !isSameDay(previous.createdAt, message.createdAt)) && (
                     <div className="day-divider">
                       {new Intl.DateTimeFormat(undefined, {
                         weekday: "long",
@@ -825,99 +917,251 @@ export function Journal() {
                     position={groupPosition(shown, index)}
                     isCurrent={message.authorSideId === current?.id}
                     author={author}
+                    writer={current}
                     reply={replied}
-                    replyAuthor={replied ? sides.find((side) => side.id === replied.authorSideId) : undefined}
+                    replyAuthor={
+                      replied
+                        ? sides.find((side) => side.id === replied.authorSideId)
+                        : undefined
+                    }
                     expanded={expanded}
-                    onToggleActions={() => setActiveMessageId(expanded ? null : message.id)}
+                    onToggleActions={() =>
+                      setActiveMessageId(expanded ? null : message.id)
+                    }
                     onReply={() => startReply(message)}
                     onReact={() => {
                       setReactionMessageId(message.id);
                       setEmojiOpen("reaction");
                     }}
+                    onEdit={() => {
+                      setActiveMessageId(null);
+                      setEditingMessage(message);
+                      setDraft(message.body);
+                      draftInputRef.current?.focus();
+                    }}
+                    onReassign={() => setReassigning(message)}
                     onDelete={() => void deleteMessage(message)}
-                    onReactToExisting={(reaction) => void react(message.id, reaction)}
+                    onReactToExisting={(reaction) =>
+                      void react(message.id, reaction)
+                    }
                   />
                 </div>
               );
             })}
             {!shown.length && (
-              <p className="empty">go ahead, talk to yourself</p>
+              <div className="empty">
+                <div className="empty-card">
+                  <div className="empty-ready">
+                    <Bird side={current} />
+                    <b>{current?.name} is ready to write</b>
+                  </div>
+                  <h2>Nobody&apos;s said anything yet.</h2>
+                  <p>
+                    Whoever is loudest right now can go first. Leave this
+                    unnamed and the first words become its name.
+                  </p>
+                </div>
+                <div className="starter-prompts">
+                  {[
+                    "What’s on my mind",
+                    "Today, honestly",
+                    "Arguing with myself",
+                  ].map((prompt) => (
+                    <button
+                      key={prompt}
+                      onClick={() => {
+                        setDraft(prompt);
+                        draftInputRef.current?.focus();
+                      }}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
-          <form className="composer" onSubmit={send}>
-            {replyTo && (
-              <div className="replying-to">
-                Replying to: {replyTo.body}
-                <button type="button" onClick={() => setReplyTo(null)}>
-                  <X size={13} />
+          <div className="perch">
+            {previousSide && (
+              <span
+                key={`old-${previousSide}-${current?.id}`}
+                className="perched leaving"
+              >
+                <Bird
+                  side={sides.find((s) => s.id === previousSide)}
+                  full
+                  flip
+                />
+              </span>
+            )}
+            <span key={current?.id} className="perched">
+              <Bird side={current} full flip />
+            </span>
+            <div
+              className={`side-rail ${keyboard || editingMessage ? "keyboard-hidden" : ""}`}
+              role="radiogroup"
+              aria-label="Who is talking"
+            >
+              {enabledSides.map((side) => (
+                <button
+                  key={side.id}
+                  type="button"
+                  role="radio"
+                  tabIndex={side.id === current?.id ? 0 : -1}
+                  onKeyDown={(event) => {
+                    if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+                      event.preventDefault();
+                      const index = enabledSides.findIndex(
+                        (s) => s.id === side.id,
+                      );
+                      const next =
+                        enabledSides[
+                          (index +
+                            (event.key === "ArrowRight"
+                              ? 1
+                              : enabledSides.length - 1)) %
+                            enabledSides.length
+                        ];
+                      chooseSide(next.id);
+                      const radios =
+                        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                          '[role="radio"]',
+                        );
+                      radios?.[enabledSides.indexOf(next)]?.focus();
+                    }
+                  }}
+                  aria-checked={side.id === current?.id}
+                  aria-label={side.name}
+                  onClick={() => chooseSide(side.id)}
+                >
+                  <Bird side={side} />
+                  {side.id === current?.id && side.name}
+                </button>
+              ))}
+            </div>
+            <span className="sr-only" role="status">
+              Writing as {current?.name}
+            </span>
+            {editingMessage && (
+              <div className="editing-label">
+                Editing{" "}
+                {sides.find((s) => s.id === editingMessage.authorSideId)?.name}
+                &apos;s message{" "}
+                <button
+                  onClick={() => {
+                    setEditingMessage(null);
+                    setDraft("");
+                  }}
+                >
+                  Cancel
                 </button>
               </div>
             )}
-            <input
-              ref={draftInputRef}
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onFocus={() => messagesRef.current?.scrollTo({ top: messagesRef.current.scrollHeight })}
-              placeholder="go ahead, talk to yourself"
-            />
-            <button
-              type="button"
-              className="icon-button"
-              title="Attachments are not enabled"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => say("Attachments aren’t part of this journal.")}
-            >
-              <FileUp size={20} />
-            </button>
-            <span className="emoji-picker">
+            <form className="composer" onSubmit={send}>
+              {replyTo && (
+                <div className="replying-to">
+                  Replying to: {replyTo.body}
+                  <button type="button" onClick={() => setReplyTo(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+              )}
+              {previousSide && (
+                <button
+                  type="button"
+                  aria-label="Swap back"
+                  onClick={() => {
+                    chooseSide(previousSide);
+                  }}
+                >
+                  <Bird side={sides.find((s) => s.id === previousSide)} />
+                </button>
+              )}
+              <textarea
+                rows={editingMessage ? 4 : 1}
+                aria-label={`Message as ${current?.name || "side"}`}
+                ref={draftInputRef}
+                value={draft}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  event.currentTarget.style.height = "auto";
+                  event.currentTarget.style.height =
+                    Math.min(event.currentTarget.scrollHeight, 200) + "px";
+                }}
+                onFocus={() => {
+                  setKeyboard(true);
+                  messagesRef.current?.scrollTo({
+                    top: messagesRef.current.scrollHeight,
+                  });
+                }}
+                onBlur={() => setKeyboard(false)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void send(event);
+                  }
+                }}
+                placeholder={`${current?.name || "A side"} is talking…`}
+              />
               <button
                 type="button"
                 className="icon-button"
+                title="Attachments are not enabled"
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() =>
-                  setEmojiOpen(emojiOpen === "draft" ? null : "draft")
-                }
+                onClick={() => say("Attachments aren’t part of this journal.")}
               >
-                <Smile size={20} />
+                <FileUp size={20} />
               </button>
-              {emojiOpen === "draft" && (
-                <span className="emoji-options">
-                  <EmojiPicker
-                    theme={Theme.DARK}
-                    categories={emojiPickerCategories}
-                    previewConfig={{ showPreview: false }}
-                    onEmojiClick={pickEmoji}
-                  />
-                </span>
-              )}
-            </span>
-            <button
-              type="button"
-              className="cycler"
-              disabled={!enabledSides.length}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                const index = enabledSides.findIndex(
-                  (side) => side.id === current?.id,
-                );
-                setCurrentId(
-                  enabledSides[(index + 1) % enabledSides.length]?.id || null,
-                );
-              }}
-              aria-label="Switch to next available side"
-            >
-              <ArrowLeftRight size={18} />
-            </button>
-            <button
-              type="submit"
-              className="send"
-              disabled={!current || sending}
-              aria-label="Send message"
-              onMouseDown={(event) => event.preventDefault()}
-            >
-              <Send size={18} />
-            </button>
-          </form>
+              <span className="emoji-picker">
+                <button
+                  type="button"
+                  className="icon-button"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() =>
+                    setEmojiOpen(emojiOpen === "draft" ? null : "draft")
+                  }
+                >
+                  <Smile size={20} />
+                </button>
+                {emojiOpen === "draft" && (
+                  <span className="emoji-options">
+                    <EmojiPicker
+                      theme={Theme.DARK}
+                      categories={emojiPickerCategories}
+                      previewConfig={{ showPreview: false }}
+                      onEmojiClick={pickEmoji}
+                    />
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                className="cycler"
+                disabled={!enabledSides.length}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => {
+                  const index = enabledSides.findIndex(
+                    (side) => side.id === current?.id,
+                  );
+                  chooseSide(
+                    enabledSides[(index + 1) % enabledSides.length]?.id || null,
+                  );
+                }}
+                aria-label="Switch to next available side"
+              >
+                <ArrowLeftRight size={18} />
+              </button>
+              <button
+                type="submit"
+                className="send"
+                disabled={!current || sending}
+                aria-label="Send message"
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <Send size={18} />
+              </button>
+            </form>
+          </div>
           {emojiOpen === "reaction" && (
             <div className="reaction-picker">
               <EmojiPicker
@@ -933,40 +1177,71 @@ export function Journal() {
       <button className="side-manager" onClick={() => setSidesOpen(true)}>
         Sides · {enabledSides.length} available
       </button>
-      {notice && <p className="toast">{notice}</p>}
-      {sidesOpen && (
-        <div className="modal-backdrop" onClick={() => setSidesOpen(false)}>
-          <section
-            className="side-modal"
-            onClick={(event) => event.stopPropagation()}
+      {undo && (
+        <div className="toast" role="status">
+          Removed{" "}
+          <button
+            onClick={async () => {
+              try {
+                await api(`/api/${undo.kind}/${undo.id}/restore`, {
+                  method: "POST",
+                });
+                setUndo(null);
+                await load();
+                if (conversationId) await refreshMessages(conversationId);
+              } catch (error) {
+                fail(error, "Undo expired.");
+                setUndo(null);
+              }
+            }}
           >
-            <button
-              className="close"
-              aria-label="Close sides"
-              onClick={() => setSidesOpen(false)}
-            >
-              <X />
-            </button>
-            <h2>Your sides</h2>
-            <p>
-              Tap a color to make it available or unavailable. Your messages
-              always stay here.
-            </p>
-            <div className="sides-grid">
-              {sides.map((side) => (
-                <button
-                  key={side.id}
-                  className={`side-tile ${side.isEnabled ? "enabled" : "disabled"} ${side.id === current?.id ? "current" : ""}`}
-                  style={{ "--side-color": side.color } as React.CSSProperties}
-                  aria-pressed={Boolean(side.isEnabled)}
-                  onClick={() => void toggleSide(side)}
-                >
-                  {side.name}
-                </button>
-              ))}
-            </div>
+            Undo
+          </button>
+        </div>
+      )}
+      {notice && <p className="toast">{notice}</p>}
+      {reassigning && (
+        <div className="modal-backdrop">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Say it as another side"
+            className="side-modal"
+          >
+            <h2>Say it as another side</h2>
+            {enabledSides.map((side) => (
+              <button
+                className="settings-action"
+                key={side.id}
+                onClick={async () => {
+                  try {
+                    await api(`/api/messages/${reassigning.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({ authorSideId: side.id }),
+                    });
+                    setReassigning(null);
+                    setActiveMessageId(null);
+                    if (conversationId) await refreshMessages(conversationId);
+                  } catch (error) {
+                    fail(error, "Couldn’t change side.");
+                  }
+                }}
+              >
+                <Bird side={side} />
+                {side.name}
+              </button>
+            ))}
+            <button onClick={() => setReassigning(null)}>Cancel</button>
           </section>
         </div>
+      )}
+      {sidesOpen && (
+        <SideManager
+          sides={sides}
+          onChange={setSides}
+          onClose={() => setSidesOpen(false)}
+          onError={say}
+        />
       )}
     </main>
   );
