@@ -24,7 +24,7 @@ type Results = {
     hits: {
       messageId: string;
       authorSideId: string;
-      snippet: { text: string };
+      snippet: { text: string; highlights?: [number, number][] };
       createdAt: string;
     }[];
   }[];
@@ -42,6 +42,23 @@ async function request<T>(
   const data = await r.json();
   if (!r.ok) throw Error(data.error || "Couldn’t save changes.");
   return data;
+}
+function Highlight({
+  text,
+  ranges = [],
+}: {
+  text: string;
+  ranges?: [number, number][];
+}) {
+  let offset = 0;
+  const pieces: React.ReactNode[] = [];
+  for (const [start, end] of ranges) {
+    pieces.push(text.slice(offset, start));
+    pieces.push(<mark key={start}>{text.slice(start, end)}</mark>);
+    offset = end;
+  }
+  pieces.push(text.slice(offset));
+  return <>{pieces}</>;
 }
 export function Library({
   sides,
@@ -117,6 +134,7 @@ export function Library({
       onError((e as Error).message);
     }
   }
+  const hitCount = results?.groups.reduce((n, g) => n + g.hits.length, 0) || 0;
   return (
     <>
       <div className="library-top">
@@ -135,53 +153,69 @@ export function Library({
       </button>
       {search ? (
         <section className="global-search">
-          <div className="row">
-            <h2>Search</h2>
+          <h2 className="sr-only">Search</h2>
+          <div className="search-query">
+            <input
+              autoFocus
+              aria-label="Search journal"
+              placeholder="Search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
             <button onClick={() => setSearch(false)}>Done</button>
           </div>
-          <input
-            aria-label="Search journal"
-            placeholder="Search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <label>
-            Side
-            <select value={side} onChange={(e) => setSide(e.target.value)}>
-              <option value="">Any side</option>
-              {sides.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            From
-            <input
-              aria-label="From date"
-              type="date"
-              value={from}
-              onChange={(e) => setFrom(e.target.value)}
-            />
-          </label>
-          <label>
-            To
-            <input
-              aria-label="To date"
-              type="date"
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-            />
-          </label>
+          <div className="search-filter-row">
+            <label>
+              <span className="sr-only">Side</span>
+              <select
+                aria-label="Side filter"
+                value={side}
+                onChange={(e) => setSide(e.target.value)}
+              >
+                <option value="">Any side</option>
+                {sides.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <details className="date-filter">
+              <summary>{from || to ? "Custom dates" : "Any time"}</summary>
+              <div>
+                <label>
+                  From
+                  <input
+                    aria-label="From date"
+                    type="date"
+                    value={from}
+                    onChange={(e) => setFrom(e.target.value)}
+                  />
+                </label>
+                <label>
+                  To
+                  <input
+                    aria-label="To date"
+                    type="date"
+                    value={to}
+                    onChange={(e) => setTo(e.target.value)}
+                  />
+                </label>
+              </div>
+            </details>
+          </div>
           <p role="status">
-            {results?.groups.reduce((n, g) => n + g.hits.length, 0) || 0}{" "}
-            messages in {results?.groups.length || 0} conversations
+            {hitCount} {hitCount === 1 ? "message" : "messages"} in{" "}
+            {results?.groups.length || 0}{" "}
+            {results?.groups.length === 1 ? "conversation" : "conversations"}
             {results?.truncated && " · newest 200 results"}
           </p>
           {results?.groups.map((g) => (
             <section key={g.conversation.id}>
-              <h3>{g.conversation.title}</h3>
+              <h3>
+                {g.conversation.title}
+                <small>{g.hits.length}</small>
+              </h3>
               {g.hits.map((hit) => (
                 <button
                   className="search-hit"
@@ -193,7 +227,10 @@ export function Library({
                 >
                   <Bird side={sides.find((s) => s.id === hit.authorSideId)} />
                   <span>
-                    {hit.snippet.text}
+                    <Highlight
+                      text={hit.snippet.text}
+                      ranges={hit.snippet.highlights}
+                    />
                     <small>
                       {sides.find((s) => s.id === hit.authorSideId)?.name} ·{" "}
                       {new Date(hit.createdAt).toLocaleDateString()}
@@ -298,9 +335,16 @@ export function Library({
           <p className="library-note">
             Nobody else is here. Every side of you counts.
           </p>
-          <button className="new-thread" onClick={onCreate}>
-            ＋ Start a conversation
-          </button>
+          <div className="library-footer">
+            {sides[0] && (
+              <span className="library-bird">
+                <Bird side={sides[0]} full flip />
+              </span>
+            )}
+            <button className="new-thread" onClick={onCreate}>
+              ＋ Start a conversation
+            </button>
+          </div>
         </>
       )}
       {undo && (

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 const cookie = {
   name: "authjs.session-token",
@@ -14,7 +14,11 @@ test("real API journal flows and responsive screen matrix", async ({
   browser,
 }) => {
   await context.addCookies([cookie]);
+  const records: unknown[] = [];
   const api = context.request;
+  await api.patch("/api/preferences", {
+    data: { hidePreviews: false, mirrorFlip: true, appearance: "day" },
+  });
   const preferences = await api.get("/api/preferences");
   expect(preferences.ok()).toBeTruthy();
   const state = await preferences.json();
@@ -111,6 +115,21 @@ test("real API journal flows and responsive screen matrix", async ({
   await expect(page.getByRole("article")).toHaveCount(4);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("article")).toHaveCount(5);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("radio", { name: "Dreamer", exact: true }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".perched:not(.leaving)")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+  await page.getByRole("radio", { name: "Dreamer", exact: true }).click();
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect
+    .poll(
+      async () =>
+        (await (await api.get(`/api/conversations/${c.id}`)).json()).lastSideId,
+    )
+    .toBe(sides.find((s: { name: string }) => s.name === "Dreamer").id);
   const empty = await (
     await api.post("/api/conversations", {
       data: { title: "New conversation" },
@@ -118,12 +137,29 @@ test("real API journal flows and responsive screen matrix", async ({
   ).json();
   for (const appearance of ["day", "night"])
     for (const width of [1440, 1024, 768, 390, 320]) {
+      const height = width <= 720 ? 844 : 900;
       await api.patch("/api/preferences", { data: { appearance } });
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height });
       async function check(screen: string) {
         await page.evaluate(() => document.fonts.ready);
-      const perched=page.locator(".perched:not(.leaving)");if(await perched.count())await expect(perched).toHaveCSS("opacity","1");
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-appearance",
+          appearance,
+        );
+        const perched = page.locator(".perched:not(.leaving)");
+        if (await perched.isVisible())
+          await expect(perched).toHaveCSS("opacity", "1");
         const overflow = await page.evaluate(() => ({
+          regions: [
+            ...document.querySelectorAll<HTMLElement>(
+              "main,.library,.chat,.side-modal,.settings-card,.messages",
+            ),
+          ]
+            .filter((e) => e.getBoundingClientRect().width > 0)
+            .map((e) => ({
+              name: e.className,
+              overflow: e.scrollWidth - e.clientWidth,
+            })),
           viewport: innerWidth,
           document: document.documentElement.scrollWidth,
           offenders: [...document.querySelectorAll("main *")]
@@ -144,12 +180,25 @@ test("real API journal flows and responsive screen matrix", async ({
           overflow.document,
           `${screen} ${appearance} ${width}: ${JSON.stringify(overflow)}`,
         ).toBeLessThanOrEqual(width);
+        expect(
+          overflow.regions.filter((r) => r.overflow > 1),
+          `${screen} ${appearance} ${width}: scrolling regions`,
+        ).toEqual([]);
+        records.push({ screen, appearance, width, ...overflow });
         if (
           output &&
           (width === 390 || width === 1440) &&
-          ["Chat", "Library", "Sides", "Empty", "Welcome", "Settings"].includes(
-            screen,
-          )
+          [
+            "Chat",
+            "Library",
+            "Sides",
+            "Empty",
+            "Welcome",
+            "Settings",
+            "Actions",
+            "Keyboard",
+            "Search",
+          ].includes(screen)
         ) {
           mkdirSync(output, { recursive: true });
           await page.screenshot({
@@ -163,14 +212,38 @@ test("real API journal flows and responsive screen matrix", async ({
       }
       await page.goto("/");
       await expect(page.getByText("Pinned", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /The Boston offer/ }).first(),
+      ).toBeVisible();
+      await expect(page.locator(".side-manager")).toContainText("6 available");
       await check("Library");
       await page
         .getByRole("button", { name: "Search everything", exact: false })
         .click();
       await page.getByRole("textbox", { name: "Search journal" }).fill("river");
       await expect(
-        page.getByRole("status").filter({ hasText: "messages in" }),
-      ).toContainText("1 messages");
+        page.getByRole("status").filter({ hasText: /messages? in/ }),
+      ).toContainText("1 message");
+      if (width === 1440 && appearance === "day") {
+        await page
+          .locator(".global-search select")
+          .selectOption(
+            sides.find((s: { name: string }) => s.name === "Critic").id,
+          );
+        await expect(
+          page.getByRole("status").filter({ hasText: /messages? in/ }),
+        ).toContainText("0 messages");
+        await page.locator(".global-search select").selectOption("");
+        await page.locator(".date-filter summary").click();
+        await page.getByLabel("From date").fill("2099-01-01");
+        await expect(
+          page.getByRole("status").filter({ hasText: /messages? in/ }),
+        ).toContainText("0 messages");
+        await page.getByLabel("From date").fill("");
+        await expect(
+          page.getByRole("status").filter({ hasText: /messages? in/ }),
+        ).toContainText("1 message");
+      }
       await check("Search");
       await page.getByRole("button", { name: "Done", exact: true }).click();
       await page
@@ -186,11 +259,11 @@ test("real API journal flows and responsive screen matrix", async ({
       await check("Actions");
       await page.getByRole("button", { name: "Edit", exact: true }).click();
       await page.getByRole("textbox", { name: /Message as/ }).focus();
+      await page.setViewportSize({ width, height: 560 });
       await check("Keyboard");
       await page.getByRole("button", { name: "Cancel", exact: true }).click();
-      await page
-        .getByRole("button", { name: width > 720 ? /Sides ·/ : /^Sides$/ })
-        .click();
+      await page.setViewportSize({ width, height });
+      await page.getByRole("button", { name: /^Sides$/ }).click();
       await expect(
         page.getByRole("heading", { name: "Your sides" }),
       ).toBeVisible();
@@ -214,13 +287,14 @@ test("real API journal flows and responsive screen matrix", async ({
       ).toBeVisible();
       await check("Settings");
       const guestContext = await browser.newContext({
-        viewport: { width, height: 900 },
+        viewport: { width, height },
       });
       const guest = await guestContext.newPage();
       await guest.goto("http://127.0.0.1:3187/");
       await expect(
         guest.getByRole("button", { name: "Continue with Google" }),
       ).toBeVisible();
+      await guest.evaluate(() => document.fonts.ready);
       await guest.evaluate(
         (a) => document.documentElement.setAttribute("data-appearance", a),
         appearance,
@@ -236,8 +310,21 @@ test("real API journal flows and responsive screen matrix", async ({
             `Welcome-${appearance === "day" ? "Wall" : "Dusk"}-${width}.png`,
           ),
         });
+      records.push({
+        screen: "Welcome",
+        appearance,
+        width,
+        document: await guest.evaluate(
+          () => document.documentElement.scrollWidth,
+        ),
+      });
       await guestContext.close();
     }
+  if (output)
+    writeFileSync(
+      join(output, "overflow.json"),
+      JSON.stringify(records, null, 2),
+    );
   await api.delete(`/api/conversations/${empty.id}`);
 });
 test("first run chooses two sides, saves names and supports keyboard reorder", async ({
@@ -250,12 +337,40 @@ test("first run chooses two sides, saves names and supports keyboard reorder", a
   await expect(
     page.getByRole("heading", { name: "Which sides of you want to talk?" }),
   ).toBeVisible();
-  for (const width of [1440, 1024, 768, 390, 320]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(width);
-  }
+  const onboardingRecords: unknown[] = [];
+  for (const appearance of ["day", "night"])
+    for (const width of [1440, 1024, 768, 390, 320]) {
+      await context.request.patch("/api/preferences", { data: { appearance } });
+      await page.setViewportSize({ width, height: width <= 720 ? 844 : 900 });
+      await page.reload();
+      await expect(
+        page.getByRole("heading", { name: "Which sides of you want to talk?" }),
+      ).toBeVisible();
+      const measured = await page.evaluate(() => ({
+        document: document.documentElement.scrollWidth,
+        card:
+          document.querySelector(".settings-card")!.scrollWidth -
+          document.querySelector(".settings-card")!.clientWidth,
+      }));
+      expect(measured.document).toBeLessThanOrEqual(width);
+      expect(measured.card).toBeLessThanOrEqual(1);
+      if (output && (width === 390 || width === 1440)) {
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({
+          animations: "disabled",
+          path: join(
+            output,
+            `FirstRun-${appearance === "day" ? "Wall" : "Dusk"}-${width}.png`,
+          ),
+        });
+      }
+      onboardingRecords.push({ appearance, width, ...measured });
+    }
+  if (output)
+    writeFileSync(
+      join(output, "first-run-overflow.json"),
+      JSON.stringify(onboardingRecords, null, 2),
+    );
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(
     page.getByRole("button", { name: "Start writing" }),
@@ -265,9 +380,9 @@ test("first run chooses two sides, saves names and supports keyboard reorder", a
   await page.getByRole("button", { name: "Violet", exact: true }).click();
   await page.getByRole("button", { name: "Start writing" }).click();
   await expect(
-    page.getByRole("button", { name: "Sides · 2 available" }),
+    page.getByRole("button", { name: "Sides", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Sides · 2 available" }).click();
+  await page.getByRole("button", { name: "Sides", exact: true }).click();
   await page.getByRole("button", { name: "Coach", exact: true }).click();
   await page.getByRole("textbox", { name: "Side name" }).fill("Kind coach");
   await page.getByRole("button", { name: "Move later", exact: true }).click();
@@ -283,9 +398,7 @@ test("first run chooses two sides, saves names and supports keyboard reorder", a
   ).toBeTruthy();
   await page.getByRole("button", { name: "Close sides" }).click();
   await page.goto("/settings");
-  await page
-    .getByRole("combobox", { name: /Wall or Dusk/ })
-    .selectOption("night");
+  await page.getByRole("radio", { name: "Dusk", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-appearance",
     "night",
@@ -305,6 +418,22 @@ test("library pin, archive undo, preview preference, exports and import preview"
   context,
 }) => {
   await context.addCookies([cookie]);
+  await context.request.patch("/api/preferences", {
+    data: { hidePreviews: false },
+  });
+  const existing = await (
+    await context.request.get("/api/conversations")
+  ).json();
+  let target = existing.find(
+    (c: { title: string }) => c.title === "The Boston offer",
+  );
+  if (!target)
+    target = await (
+      await context.request.post("/api/conversations", {
+        data: { title: "The Boston offer" },
+      })
+    ).json();
+  await context.request.post(`/api/conversations/${target.id}/unpin`);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   const card = page
@@ -312,6 +441,20 @@ test("library pin, archive undo, preview preference, exports and import preview"
     .filter({ has: page.getByRole("button", { name: /The Boston offer/ }) });
   await card.locator("summary").click();
   await card.getByRole("button", { name: "Pin", exact: true }).click();
+  await expect(
+    card.getByRole("button", {
+      name: "Unpin",
+      exact: true,
+      includeHidden: true,
+    }),
+  ).toBeAttached();
+  if (
+    !(await card.locator("details").getAttribute("open")) &&
+    !(await card
+      .getByRole("button", { name: "Unpin", exact: true })
+      .isVisible())
+  )
+    await card.locator("summary").click();
   await expect(
     card.getByRole("button", { name: "Unpin", exact: true }),
   ).toBeVisible();
@@ -336,6 +479,9 @@ test("library pin, archive undo, preview preference, exports and import preview"
   await page.goto("/");
   await expect(page.locator(".conversation-card small")).toHaveCount(0);
   await page.goto("/settings");
+  await expect(
+    page.getByRole("checkbox", { name: "Hide previews" }),
+  ).toBeEnabled();
   await page.getByRole("checkbox", { name: "Hide previews" }).uncheck();
   await page
     .getByRole("combobox", { name: "Download format" })
@@ -345,20 +491,14 @@ test("library pin, archive undo, preview preference, exports and import preview"
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("selftalk-export.txt");
   const exported = await (await context.request.get("/api/export")).body();
-  let previewSeen = false;
-  page.on("dialog", async (dialog) => {
-    previewSeen =
-      dialog.message().includes("Import") &&
-      dialog.message().includes("already here");
-    await dialog.accept();
+  await page.locator("input[type=file]").setInputFiles({
+    name: "made-up-journal.json",
+    mimeType: "application/json",
+    buffer: exported,
   });
-  await page
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "made-up-journal.json",
-      mimeType: "application/json",
-      buffer: exported,
-    });
+  await expect(
+    page.getByRole("dialog", { name: "Bring in a copy" }),
+  ).toContainText("already here");
+  await page.getByRole("button", { name: "Import this copy" }).click();
   await expect(page.locator(".toast")).toContainText("messages imported");
-  expect(previewSeen).toBe(true);
 });

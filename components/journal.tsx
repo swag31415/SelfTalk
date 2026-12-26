@@ -51,7 +51,7 @@ type Message = {
   authorSideId: string;
   body: string;
   conversationTitle?: string;
-  editedAt?: string|null;
+  editedAt?: string | null;
   createdAt: string;
   replyToMessageId?: string | null;
   reactions?: Reaction[];
@@ -159,6 +159,7 @@ type MessageItemProps = {
   position: GroupPosition;
   isCurrent: boolean;
   author?: Side;
+  writer?: Side;
   reply?: Message;
   replyAuthor?: Side;
   expanded: boolean;
@@ -176,6 +177,7 @@ function MessageItem({
   position,
   isCurrent,
   author,
+  writer,
   reply,
   replyAuthor,
   expanded,
@@ -246,7 +248,9 @@ function MessageItem({
       aria-label={author?.name || "Side"}
       className={`message ${isCurrent ? "right" : "left"} group-${position} ${swipeDistance ? "swiping" : ""}`}
     >
-      <span className={`message-bird ${position==="middle"||position==="last"?"group-continuation":""}`}>
+      <span
+        className={`message-bird ${position === "middle" || position === "last" ? "group-continuation" : ""}`}
+      >
         <Bird side={author} flip={isCurrent} />
       </span>
       <span className="swipe-reply-indicator" aria-hidden="true">
@@ -278,7 +282,9 @@ function MessageItem({
           },
         ).format(new Date(message.createdAt))}`}
       >
-        {(position==="single"||position==="first")&&<b className="message-name">{author?.name}</b>}
+        {(position === "single" || position === "first") && (
+          <b className="message-name">{author?.name}</b>
+        )}
         {message.replyToMessageId && (
           <span className={`reply ${reply ? "" : "unavailable"}`}>
             {reply ? (
@@ -298,6 +304,31 @@ function MessageItem({
           role="group"
           aria-label="Message actions"
         >
+          <div className="action-writer">
+            React as <Bird side={writer} />
+            {writer?.name}
+          </div>
+          <div
+            className="quick-reactions"
+            aria-label="React as the writing side"
+          >
+            {["❤️", "😂", "🤔", "😢", "👍", "🙏"].map((emoji) => (
+              <button
+                key={emoji}
+                aria-label={`React ${emoji}`}
+                onClick={() => onReactToExisting(emoji)}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+          <div className="action-selected">
+            <Bird side={author} />
+            <span>
+              <b>{author?.name}</b>
+              <p>{message.body}</p>
+            </span>
+          </div>
           <button onClick={onEdit}>Edit</button>
           <button onClick={onReassign}>Say it as another side</button>
           <button
@@ -306,14 +337,15 @@ function MessageItem({
             Copy
           </button>
           <button aria-label="Reply" onClick={onReply}>
-            <Reply size={14} />
+            <Reply size={14} /> Reply
           </button>
           <button aria-label="React" onClick={onReact}>
-            <Smile size={14} />
+            <Smile size={14} /> More reactions
           </button>
           <button aria-label="Delete message" onClick={onDelete}>
-            <Trash2 size={14} />
+            <Trash2 size={14} /> Delete
           </button>
+          <button onClick={onToggleActions}>Cancel</button>
         </div>
       )}
       {(message.reactions?.length || 0) > 0 && (
@@ -336,7 +368,10 @@ function MessageItem({
         </div>
       )}
       {position === "single" || position === "last" ? (
-        <small>{time}{message.editedAt?" · edited":""}</small>
+        <small>
+          {time}
+          {message.editedAt ? " · edited" : ""}
+        </small>
       ) : null}
     </article>
   );
@@ -372,7 +407,7 @@ export function Journal() {
     );
     return () => window.clearTimeout(timer);
   }, [undo]);
-  const [hidePreviews, setHidePreviews] = useState(false);
+  const [hidePreviews, setHidePreviews] = useState(true);
   const [previousSide, setPreviousSide] = useState<string | null>(null);
   const [reassigning, setReassigning] = useState<Message | null>(null);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
@@ -406,6 +441,19 @@ export function Journal() {
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2800);
   }, []);
+  const chooseSide = useCallback(
+    (id: string | null) => {
+      if (!id || id === current?.id) return;
+      setPreviousSide(current?.id || null);
+      setCurrentId(id);
+      if (conversationId)
+        void api(`/api/conversations/${conversationId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ lastSideId: id }),
+        }).catch(() => say("Couldn’t save writing side."));
+    },
+    [current?.id, conversationId, say],
+  );
   // Shows sign-in when the session has ended, and a short notice for anything else.
   const fail = (error: unknown, message: string) => {
     if (error instanceof RequestError && [401, 403].includes(error.status)) {
@@ -452,7 +500,11 @@ export function Journal() {
       setSides(loadedSides);
       setOnboarding(!loadedSides.some((side) => side.isEnabled));
       setCurrentId(
-        (id) => id || loadedSides.find((side) => side.isEnabled)?.id || null,
+        (id) =>
+          id ||
+          loadedConversations[0]?.lastSideId ||
+          loadedSides.find((side) => side.isEnabled)?.id ||
+          null,
       );
       setConversations(loadedConversations);
       setConversationId((id) => id || loadedConversations[0]?.id || null);
@@ -493,14 +545,13 @@ export function Journal() {
         event.preventDefault();
         const side = enabledSides[Number(event.key) - 1];
         if (side) {
-          setPreviousSide(current?.id || null);
-          setCurrentId(side.id);
+          chooseSide(side.id);
         }
       }
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, [enabledSides, current]);
+  }, [enabledSides, current, chooseSide]);
   useEffect(() => {
     if (current && current.id !== currentId) setCurrentId(current.id);
   }, [current, currentId]);
@@ -650,12 +701,10 @@ export function Journal() {
     return (
       <main ref={shellRef} className="shell auth-gate">
         <section className="auth-card">
-          <img
-            src="/telegraph/icon-1024.png"
-            alt="A conure talking in blocks"
-            width="240"
-            height="240"
-          />
+          <div className="welcome-art">
+            <span className="welcome-block" />
+            <Bird side={{ paletteKey: "Coral" }} full />
+          </div>
           <div className="brand">
             Self<span>Talk</span>
           </div>
@@ -683,7 +732,7 @@ export function Journal() {
     );
   if (onboarding)
     return (
-      <main className="shell settings-shell">
+      <main className="shell settings-shell first-run">
         <section className="settings-card">
           <h1>Which sides of you want to talk?</h1>
           <p>
@@ -708,17 +757,23 @@ export function Journal() {
                   <Bird side={{ paletteKey: side.key }} />
                   {side.key}
                 </button>
-                {side.key in chosen && (
-                  <input
-                    aria-label={side.key + " name"}
-                    maxLength={24}
-                    value={chosen[side.key]}
-                    onChange={(event) =>
-                      setChosen({ ...chosen, [side.key]: event.target.value })
-                    }
-                  />
-                )}
               </div>
+            ))}
+          </div>
+          <div className="first-run-names">
+            {Object.entries(chosen).map(([key, name]) => (
+              <label key={key}>
+                <Bird side={{ paletteKey: key }} />
+                <span>{key}</span>
+                <input
+                  aria-label={key + " name"}
+                  maxLength={24}
+                  value={name}
+                  onChange={(e) =>
+                    setChosen({ ...chosen, [key]: e.target.value })
+                  }
+                />
+              </label>
             ))}
           </div>
           <button
@@ -784,7 +839,16 @@ export function Journal() {
             hidePreviews={hidePreviews}
             onError={say}
             onCreate={() => void create()}
-            onOpen={(item) => {
+            onOpen={async (item) => {
+              try {
+                item = await api<Conversation>(`/api/conversations/${item.id}`);
+              } catch (error) {
+                fail(error, "Couldn’t open conversation.");
+                return;
+              }
+              setConversations((all) =>
+                all.some((c) => c.id === item.id) ? all : [...all, item],
+              );
               setConversationId(item.id);
               if (item.lastSideId) setCurrentId(item.lastSideId);
               setMobileView("chat");
@@ -853,6 +917,7 @@ export function Journal() {
                     position={groupPosition(shown, index)}
                     isCurrent={message.authorSideId === current?.id}
                     author={author}
+                    writer={current}
                     reply={replied}
                     replyAuthor={
                       replied
@@ -869,6 +934,7 @@ export function Journal() {
                       setEmojiOpen("reaction");
                     }}
                     onEdit={() => {
+                      setActiveMessageId(null);
                       setEditingMessage(message);
                       setDraft(message.body);
                       draftInputRef.current?.focus();
@@ -884,30 +950,34 @@ export function Journal() {
             })}
             {!shown.length && (
               <div className="empty">
-                <Bird side={current} />
-                <h2>{current?.name} is ready to write</h2>
-                <p>
-                  Nobody&apos;s said anything yet. Whoever is loudest right now
-                  can go first.
-                </p>
-                <small>
-                  Leave this unnamed and the first words become its name.
-                </small>
-                {[
-                  "What’s on my mind",
-                  "Today, honestly",
-                  "Arguing with myself",
-                ].map((prompt) => (
-                  <button
-                    key={prompt}
-                    onClick={() => {
-                      setDraft(prompt);
-                      draftInputRef.current?.focus();
-                    }}
-                  >
-                    {prompt}
-                  </button>
-                ))}
+                <div className="empty-card">
+                  <div className="empty-ready">
+                    <Bird side={current} />
+                    <b>{current?.name} is ready to write</b>
+                  </div>
+                  <h2>Nobody&apos;s said anything yet.</h2>
+                  <p>
+                    Whoever is loudest right now can go first. Leave this
+                    unnamed and the first words become its name.
+                  </p>
+                </div>
+                <div className="starter-prompts">
+                  {[
+                    "What’s on my mind",
+                    "Today, honestly",
+                    "Arguing with myself",
+                  ].map((prompt) => (
+                    <button
+                      key={prompt}
+                      onClick={() => {
+                        setDraft(prompt);
+                        draftInputRef.current?.focus();
+                      }}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -952,8 +1022,7 @@ export function Journal() {
                               : enabledSides.length - 1)) %
                             enabledSides.length
                         ];
-                      setPreviousSide(current?.id || null);
-                      setCurrentId(next.id);
+                      chooseSide(next.id);
                       const radios =
                         event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
                           '[role="radio"]',
@@ -963,17 +1032,7 @@ export function Journal() {
                   }}
                   aria-checked={side.id === current?.id}
                   aria-label={side.name}
-                  onClick={() => {
-                    setPreviousSide(current?.id || null);
-                    setCurrentId(side.id);
-                    if (conversationId)
-                      void api(`/api/conversations/${conversationId}`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ lastSideId: side.id }),
-                      }).catch((error) =>
-                        fail(error, "Couldn’t save writing side."),
-                      );
-                  }}
+                  onClick={() => chooseSide(side.id)}
                 >
                   <Bird side={side} />
                   {side.id === current?.id && side.name}
@@ -1012,19 +1071,23 @@ export function Journal() {
                   type="button"
                   aria-label="Swap back"
                   onClick={() => {
-                    setPreviousSide(current?.id || null);
-                    setCurrentId(previousSide);
+                    chooseSide(previousSide);
                   }}
                 >
                   <Bird side={sides.find((s) => s.id === previousSide)} />
                 </button>
               )}
               <textarea
-                rows={1}
+                rows={editingMessage ? 4 : 1}
                 aria-label={`Message as ${current?.name || "side"}`}
                 ref={draftInputRef}
                 value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  event.currentTarget.style.height = "auto";
+                  event.currentTarget.style.height =
+                    Math.min(event.currentTarget.scrollHeight, 200) + "px";
+                }}
                 onFocus={() => {
                   setKeyboard(true);
                   messagesRef.current?.scrollTo({
@@ -1080,7 +1143,7 @@ export function Journal() {
                   const index = enabledSides.findIndex(
                     (side) => side.id === current?.id,
                   );
-                  setCurrentId(
+                  chooseSide(
                     enabledSides[(index + 1) % enabledSides.length]?.id || null,
                   );
                 }}

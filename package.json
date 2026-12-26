@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ui:sandbox": "node scripts/ui-sandbox.mjs",
+    "test:ui": "playwright test"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.1",
